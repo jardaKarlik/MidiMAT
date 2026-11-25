@@ -24,10 +24,10 @@ export const EDITOR_URL = `${HTTP_BASE}/overlay/edit.html`;
 
 /** Sidecar REST endpoints used by the management UI. */
 export const ENDPOINTS = {
-  health: `${HTTP_BASE}/api/health`,
   controls: `${HTTP_BASE}/api/controls`,
   suggest: `${HTTP_BASE}/api/suggest`,
   refit: `${HTTP_BASE}/api/refit`,
+  mapping: `${HTTP_BASE}/api/mapping`,
 } as const;
 
 /** Placeholder donate link (real campaign pending). */

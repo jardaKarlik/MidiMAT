@@ -89,6 +89,31 @@ def emit_midi(widget_id: str, value: int, label: str | None = None,
     emit(ev)
 
 
+def emit_raw_midi(msg: dict) -> None:
+    """Broadcast EVERY incoming MIDI message, mapped or not.
+
+    The overlay only cares about resolved events, but the "Map New Device"
+    screen in the management UI must show unmapped keys too — that is the
+    whole point of that screen. So the sidecar emits a second, parallel event
+    type carrying the raw (channel, kind, number) identity.
+
+    `channel` is 0-based here (as in cc_map.json); `channel_display` is the
+    1-based number Traktor shows (Ch01..Ch16).
+    """
+    ev = {
+        "type": "raw",
+        "port": msg.get("port", ""),
+        "channel": msg.get("channel", 0),
+        "channel_display": msg.get("channel", 0) + 1,
+        "kind": msg.get("kind", "cc"),
+        "number": msg.get("number", 0),
+        "value": msg.get("value", 0),
+        "ts": msg.get("ts", time.time()),
+    }
+    _stats["raw_events"] = _stats.get("raw_events", 0) + 1
+    emit(ev)
+
+
 # --- HTTP: static files from repo root (overlay + layout.json) -----------------
 def _csv_tools():
     """Shared CSV helpers live in scripts/ (wizard + build_maps)."""
@@ -106,7 +131,21 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):  # editor/overlay must never see a stale layout.json
         self.send_header("Cache-Control", "no-store")
+        # The management UI runs on the https://midimat.local virtual origin and
+        # talks to this server over http://127.0.0.1:8080 — a cross-origin
+        # request, so the browser asks for CORS. Without these headers the
+        # fetch() fails with a bare "TypeError: Failed to fetch".
+        # Safe: this server binds 127.0.0.1 only, so it is unreachable from
+        # the network.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
         super().end_headers()
+
+    def do_OPTIONS(self):  # noqa: N802 - CORS preflight
+        self.send_response(204)
+        self.end_headers()
 
     def _json(self, code: int, obj) -> None:
         body = json.dumps(obj).encode()
@@ -196,6 +235,79 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
             log.exception("refit failed")
             self._json(500, {"error": repr(e)})
 
+    def _save_mapping(self) -> None:
+        """Map New Device: save ONE control row into mapping/controls.csv.
+
+        Body: {"id", "physical", "traktor_out", "channel", "cc", "label",
+               "deck", "shape"} — channel is 1-based (as Traktor shows it),
+               cc is the CC number. The row is merged into the CSV, then
+               cc_map.json + layout.json are rebuilt so the overlay picks it up
+               immediately (the rebuilt layout is pushed to every client).
+        """
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(n) or b"{}")
+            wiz, bm = _csv_tools()
+
+            cid = str(payload.get("id", "")).strip()
+            cc = str(payload.get("cc", "")).strip()
+            ch = str(payload.get("channel", "")).strip()
+            if not cid:
+                self._json(400, {"error": "id is required"})
+                return
+            if not cc or not cc.lstrip("-").isdigit():
+                self._json(400, {"error": "cc must be a number"})
+                return
+            if not ch or not ch.lstrip("-").isdigit():
+                self._json(400, {"error": "channel must be a number"})
+                return
+            if not 0 <= int(cc) <= 127:
+                # Traktor silently drops DDCB bindings for keys outside its
+                # control catalog, so refuse rather than write a dead row.
+                # CC 0 is valid MIDI (Bank Select), so the range starts at 0.
+                self._json(400, {"error": "cc must be 0-127"})
+                return
+            if not 1 <= int(ch) <= 16:
+                self._json(400, {"error": "channel must be 1-16"})
+                return
+
+            rows = wiz.load_rows()
+            row = rows.get(cid, {k: "" for k in wiz.FIELDS})
+            row["id"] = cid
+            for key in ("physical", "traktor_out", "label", "deck"):
+                if key in payload:
+                    row[key] = str(payload[key])
+            row["channel"] = ch
+            row["cc"] = cc
+            if payload.get("shape") in ("circle", "rect", "hud"):
+                row["shape"] = str(payload["shape"])
+            row.setdefault("shape", "circle")
+            row["verified"] = str(payload.get("verified", "")) or \
+                time.strftime("%Y-%m-%d")
+            # DictWriter has no restval: every field must exist, or it raises.
+            for key in wiz.FIELDS:
+                row.setdefault(key, "")
+
+            # A CC may only be used by one control — the resolver keys on it.
+            for other_id, other in rows.items():
+                if other_id == cid:
+                    continue
+                if (other.get("channel") or "").strip() == ch and \
+                        (other.get("cc") or "").strip() == cc:
+                    self._json(409, {"error": f"ch{ch} cc{cc} is already used by "
+                                              f"'{other_id}'"})
+                    return
+
+            rows[cid] = row
+            wiz.save_rows(rows)
+            summary = bm.build(quiet=True)
+            emit({"type": "hello", "layout": load_layout()})
+            log.info("mapping saved: %s -> ch%s cc%s", cid, ch, cc)
+            self._json(200, {"ok": True, "id": cid, **summary})
+        except Exception as e:  # noqa: BLE001
+            log.exception("mapping save failed")
+            self._json(500, {"error": repr(e)})
+
     def do_POST(self):  # noqa: N802
         """Editor save: {"rows": [{"id", "x", "y", "w", "h", "shape"?}, ...]}
         -> merge boxes into mapping/controls.csv -> rebuild cc_map/layout ->
@@ -206,6 +318,9 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
             return
         if route == "/api/refit":
             self._refit()
+            return
+        if route == "/api/mapping":
+            self._save_mapping()
             return
         if route != "/api/controls":
             self._json(404, {"error": "not found"})
@@ -357,6 +472,9 @@ def main() -> None:
                       or [resolver.port_hint or "X1"])
 
         def on_midi(msg: dict) -> None:
+            # Always broadcast the raw key, mapped or not — the management UI's
+            # "Map New Device" screen needs unmapped keys to learn them.
+            emit_raw_midi(msg)
             res = resolver.resolve(msg)
             if not res:
                 log.debug("unmapped: [%s] ch=%d %s #%d val=%d", msg.get("port"),

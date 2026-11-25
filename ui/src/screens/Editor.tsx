@@ -1,9 +1,9 @@
 import { Crop, ExternalLink, MonitorPlay, SlidersHorizontal, WandSparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { EDITOR_URL } from "@/lib/constants";
+import { EDITOR_URL, HTTP_BASE } from "@/lib/constants";
 
 interface GuideStep {
   icon: LucideIcon;
@@ -29,8 +29,36 @@ const GUIDE_STEPS: GuideStep[] = [
   },
 ];
 
+/**
+ * Is the sidecar up?
+ *
+ * The editor page itself is served BY the sidecar, so a failed probe means
+ * the iframe would render the browser's own error page. Probe first and show
+ * a useful message instead of a broken frame.
+ */
+async function sidecarReachable(signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(`${HTTP_BASE}/api/controls`, {
+      cache: "no-store",
+      signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function Editor() {
   const [url, setUrl] = useState(EDITOR_URL);
+  const [reachable, setReachable] = useState<boolean | null>(null);
+
+  // Probe on mount, and re-check whenever the URL changes.
+  useEffect(() => {
+    const controller = new AbortController();
+    setReachable(null);
+    sidecarReachable(controller.signal).then(setReachable);
+    return () => controller.abort();
+  }, [url]);
 
   return (
     <>
@@ -68,17 +96,26 @@ export function Editor() {
               <ExternalLink /> Open in browser
             </Button>
           </div>
-          <div className="flex h-[460px] flex-col items-center justify-center gap-4 bg-inset px-6 text-center">
-            <span className="flex size-12 items-center justify-center rounded-md border bg-raised">
-              <MonitorPlay className="size-6 text-primary" strokeWidth={1.75} />
-            </span>
-            <p className="text-base font-semibold">Embedded editor placeholder</p>
-            <p className="max-w-md text-sm text-muted-foreground">
-              Wiring later: this region embeds the existing overlay editor served by the Python
-              sidecar. Until then, use “Open in browser” once the sidecar is running on :8080.
-            </p>
-            <p className="font-mono text-xs text-muted-foreground">{EDITOR_URL}</p>
-          </div>
+
+          {reachable === false ? (
+            <div className="flex h-[460px] flex-col items-center justify-center gap-4 bg-inset px-6 text-center">
+              <span className="flex size-12 items-center justify-center rounded-md border bg-raised">
+                <MonitorPlay className="size-6 text-primary" strokeWidth={1.75} />
+              </span>
+              <p className="text-base font-semibold">The sidecar is not running</p>
+              <p className="max-w-md text-sm text-muted-foreground">
+                The editor is served by the Python sidecar on port 8080. Start it, then reload this
+                screen — the editor will appear here.
+              </p>
+              <p className="font-mono text-xs text-muted-foreground">{EDITOR_URL}</p>
+            </div>
+          ) : (
+            <iframe
+              src={url}
+              title="MidiMAT visual editor"
+              className="h-[460px] w-full border-0 bg-inset"
+            />
+          )}
         </div>
       </section>
     </>
