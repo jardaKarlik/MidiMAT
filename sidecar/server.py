@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -125,6 +126,40 @@ def _csv_tools():
     return setup_wizard, build_maps
 
 
+# Origins allowed to read responses from this server via CORS. The server only
+# binds 127.0.0.1, but a wildcard ("*") would still let ANY website the user has
+# open in a browser tab silently fetch() this API (localhost-CORS is a known
+# drive-by attack surface) — so we reflect the Origin header only when it is one
+# of ours, instead of allowing every origin.
+ALLOWED_ORIGINS = {
+    "https://midimat.local",  # the WebView2 management UI's virtual host
+    "http://127.0.0.1:8080",  # the overlay/editor served by this same process
+    "http://localhost:8080",
+}
+
+# "Map New Device" writes id/label/deck/physical/traktor_out into controls.csv,
+# from where they flow back out into the editor's control list and (via the
+# overlay) onto screen. The editor now renders them with textContent, so this
+# is defense-in-depth rather than the only XSS barrier: reject control
+# characters (CR/LF/etc., which could also corrupt the CSV) and cap length.
+_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_TEXT_FIELD_MAXLEN = 128
+
+
+def _clean_text_field(value) -> str | None:
+    """None if `value` is missing/empty; the trimmed string if it is safe to
+    store; raises ValueError if it contains control characters or is too long."""
+    s = str(value).strip()
+    if not s:
+        return None
+    if _CONTROL_CHARS_RE.search(s):
+        raise ValueError("must not contain control characters")
+    if len(s) > _TEXT_FIELD_MAXLEN:
+        raise ValueError(f"must be at most {_TEXT_FIELD_MAXLEN} characters")
+    return s
+
+
 class QuietStaticHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
@@ -135,9 +170,10 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
         # talks to this server over http://127.0.0.1:8080 — a cross-origin
         # request, so the browser asks for CORS. Without these headers the
         # fetch() fails with a bare "TypeError: Failed to fetch".
-        # Safe: this server binds 127.0.0.1 only, so it is unreachable from
-        # the network.
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Max-Age", "600")
@@ -255,6 +291,10 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
             if not cid:
                 self._json(400, {"error": "id is required"})
                 return
+            if not _ID_RE.match(cid):
+                self._json(400, {"error": "id may only contain letters, digits, "
+                                          "'.', '_', ':', '-' (max 64 chars)"})
+                return
             if not cc or not cc.lstrip("-").isdigit():
                 self._json(400, {"error": "cc must be a number"})
                 return
@@ -276,7 +316,12 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
             row["id"] = cid
             for key in ("physical", "traktor_out", "label", "deck"):
                 if key in payload:
-                    row[key] = str(payload[key])
+                    try:
+                        cleaned = _clean_text_field(payload[key])
+                    except ValueError as e:
+                        self._json(400, {"error": f"{key} {e}"})
+                        return
+                    row[key] = cleaned or ""
             row["channel"] = ch
             row["cc"] = cc
             if payload.get("shape") in ("circle", "rect", "hud"):
@@ -364,6 +409,11 @@ def start_http(port: int) -> ThreadingHTTPServer:
 
 # --- WebSocket: broadcast MIDI events to the overlay ---------------------------
 async def ws_handler(ws):
+    origin = ws.request.headers.get("Origin") if ws.request else None
+    if origin not in ALLOWED_ORIGINS:
+        log.warning("overlay WS rejected: disallowed Origin %r", origin)
+        await ws.close(code=1008, reason="origin not allowed")
+        return
     _clients.add(ws)
     log.info("overlay connected (%d client(s))", len(_clients))
     # fresh read per hello: layout.json edits must reach overlays without a restart

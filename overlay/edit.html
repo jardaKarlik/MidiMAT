@@ -160,10 +160,29 @@ function renderList() {
     for (const r of items) {
       const d = document.createElement("div");
       d.className = "item" + (sel.has(r.id) ? " sel" : "");
-      const sug = r._sugg ? ' <span title="AI suggestion waiting — Enter accepts">✨</span>' : "";
-      d.innerHTML = `<div class="id"><span class="dot" style="background:${COLORS[r.deck] || "#888"}"></span>${r.id}${sug}</div>` +
-                    `<div class="sub">${r.deck ? "Deck/Grp " + r.deck + " · " : ""}${r.label}</div>` +
-                    `<div class="sub">${r.physical || ""}</div>`;
+
+      const idLine = document.createElement("div");
+      idLine.className = "id";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = COLORS[r.deck] || "#888";
+      idLine.append(dot, document.createTextNode(r.id));
+      if (r._sugg) {
+        const sug = document.createElement("span");
+        sug.title = "AI suggestion waiting — Enter accepts";
+        sug.textContent = " ✨";
+        idLine.append(sug);
+      }
+
+      const subDeck = document.createElement("div");
+      subDeck.className = "sub";
+      subDeck.textContent = (r.deck ? "Deck/Grp " + r.deck + " · " : "") + (r.label || "");
+
+      const subPhysical = document.createElement("div");
+      subPhysical.className = "sub";
+      subPhysical.textContent = r.physical || "";
+
+      d.append(idLine, subDeck, subPhysical);
       d.onclick = (e) => { select(r.id, e.shiftKey); };
       listEl.append(d);
     }
