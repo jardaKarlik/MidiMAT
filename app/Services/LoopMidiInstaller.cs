@@ -52,6 +52,9 @@ public static class LoopMidiInstaller
     private const string InstallerUrl =
         "https://www.tobias-erichsen.de/wp-content/uploads/2020/01/loopMIDISetup_1_0_16_27.zip";
 
+    // Re-verified 2026-12-26 against a live download of the pinned archive
+    // (InstallerUrl): this is a well-formed 64-character hex SHA-256 and it matches.
+    // (An earlier note claiming it was 65 characters / malformed was wrong.)
     /// <summary>SHA-256 of the pinned archive — verified before anything is executed.</summary>
     private const string InstallerSha256 =
         "975399eb76e2c5a1d553ecd8975ab361261ccab8fd9412b8060b19877cb4e0d5";

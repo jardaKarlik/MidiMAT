@@ -7,7 +7,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
-Nothing yet — see [v0.1.0](#010---2026-11-25) for the first public release.
+### Documentation
+
+- Added `docs/INSTALL.md` (planned per-user PowerShell install route), `docs/DEPLOYMENT.md` (Windows x64 build/sign/test steps), and `BUILD_TASKS.md` (open build/release task tracker).
 
 ## [0.1.0] - 2026-11-25
 

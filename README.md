@@ -213,6 +213,8 @@ MidiMAT/
 - [`docs/PHASE1.md`](docs/PHASE1.md) — real-MIDI bring-up notes
 - [`docs/NHL_PROTOCOL.md`](docs/NHL_PROTOCOL.md) — native HID research (future direct-HID input)
 - [`docs/DESIGN_APP.md`](docs/DESIGN_APP.md) — desktop app design
+- [`docs/INSTALL.md`](docs/INSTALL.md) — planned per-user install route (in progress)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Windows x64 build/sign/release notes
 
 ## Project status
 
