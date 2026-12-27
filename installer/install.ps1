@@ -35,9 +35,11 @@
 .EXAMPLE
     .\installer\install.ps1 -DryRun
 .EXAMPLE
+    .\installer\install.ps1 --dryrun
+.EXAMPLE
     .\installer\install.ps1 -Unattended -StartAtLogin
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Alias('Simulate')]
     [switch]$DryRun,
@@ -46,10 +48,49 @@ param(
     [switch]$NoStartAtLogin,
     [switch]$DesktopShortcut,
     [switch]$NoDesktopShortcut,
-    [string]$SourcePath
+    [string]$SourcePath,
+    # Catches anything PowerShell couldn't bind to a param above - most importantly
+    # GNU-style "--dryrun"/"--simulate", which PowerShell does NOT recognize as the
+    # switches above (only "-DryRun" is), and which would otherwise silently bind
+    # positionally to -SourcePath (see Write-Usage below for the bug this fixes).
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ExtraArgs
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Write-Usage {
+    Write-Host ''
+    Write-Host 'Usage: install.ps1 [-DryRun | --dryrun | --simulate] [-Unattended]' -ForegroundColor Yellow
+    Write-Host '                    [-StartAtLogin | -NoStartAtLogin]' -ForegroundColor Yellow
+    Write-Host '                    [-DesktopShortcut | -NoDesktopShortcut]' -ForegroundColor Yellow
+    Write-Host '                    [-SourcePath <existing folder containing MidiMAT.exe>]' -ForegroundColor Yellow
+    Write-Host ''
+    Write-Host '  Only -DryRun has GNU-style aliases (--dryrun, --simulate); every other' -ForegroundColor DarkGray
+    Write-Host '  flag must be passed in its native PowerShell form, e.g. -Unattended.' -ForegroundColor DarkGray
+}
+
+# --- Reject or translate anything PowerShell could not bind, BEFORE any phase runs. ---
+if ($ExtraArgs) {
+    foreach ($extra in $ExtraArgs) {
+        switch -Regex ($extra) {
+            '^--dry-?run$'   { $DryRun = $true }
+            '^--simulate$'   { $DryRun = $true }
+            default {
+                Write-Host "Unknown argument: '$extra'" -ForegroundColor Red
+                Write-Usage
+                exit 1
+            }
+        }
+    }
+}
+
+# --- -SourcePath must point at something that exists, checked before any phase runs. ---
+if ($SourcePath -and -not (Test-Path $SourcePath)) {
+    Write-Host "Error: -SourcePath '$SourcePath' does not exist." -ForegroundColor Red
+    Write-Usage
+    exit 1
+}
 
 # --------------------------------------------------------------------------
 # Constants
@@ -451,6 +492,8 @@ function Invoke-Phase2-Install {
                     Write-Plan "keep your settings untouched (they live in $StateDir\config.json, not under $InstallRoot)"
                 }
             }
+        } elseif ($SourcePath) {
+            throw "No MidiMAT.exe found under -SourcePath '$SourcePath'."
         } else {
             Write-Plan "fetch the latest GitHub release for $GitHubRepo, verify its checksum if one is published, and install it the same way"
         }
