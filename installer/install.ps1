@@ -1,30 +1,46 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    MidiMAT installer — per-user install, with optional login autostart and desktop shortcut.
+    MidiMAT installer — per-user install/upgrade, four phases, dry-run capable.
 
 .DESCRIPTION
-    Plain PowerShell, no MSI/EXE wrapper (deliberate — see installer/README.md). Installs
-    MidiMAT to %LOCALAPPDATA%\Programs\MidiMAT for the current user only (no admin needed
-    for MidiMAT itself). loopMIDI is a separate vendor product: this script downloads the
-    SAME pinned, SHA-256-verified archive that app/Services/LoopMidiInstaller.cs installs,
-    for the one-time case where MidiMAT hasn't been run yet. Keep the two pins in sync.
+    Plain PowerShell, no MSI/EXE wrapper (deliberate — see installer/README.md).
+    Runs as four phases, shown in the banner and the console title:
+      1. Prerequisites — read-only environment checks (never mutates anything)
+      2. Install       — install what's missing, update what's outdated
+      3. Config        — decide + record the start preference
+      4. Start         — create/remove the shortcut and launch the app
+
+    Every phase has a -DryRun path: with -DryRun (alias -Simulate), the script still
+    runs every check and prints exactly what it WOULD download, verify, copy, write,
+    or shortcut — nothing is downloaded, installed, copied, or written.
+
+.PARAMETER DryRun
+    Simulate the whole run. No network calls, no file copies, no registry/shortcut/
+    state-file writes. Every action that would mutate the system is printed instead
+    with a "[DRY RUN] would ..." line.
 
 .PARAMETER Unattended
-    Skip interactive prompts. Use -StartAtLogin/-NoStartAtLogin and
-    -DesktopShortcut/-NoDesktopShortcut to answer them non-interactively.
+    Skip interactive prompts. The loopMIDI/MidiMAT update prompts default to "yes";
+    the start-mode choice defaults to "start at login" unless overridden below.
+
+.PARAMETER StartAtLogin / NoStartAtLogin / DesktopShortcut / NoDesktopShortcut
+    Explicit overrides for Phase 3's start-mode choice (kept working from the
+    previous version of this script, for any automation already using them).
 
 .PARAMETER SourcePath
-    Install from this folder (must contain MidiMAT.exe) instead of auto-detecting a local
-    ..\dist build or falling back to the latest GitHub release.
+    Install from this folder (must contain MidiMAT.exe) instead of auto-detecting a
+    local ..\dist build or falling back to the latest GitHub release.
 
 .EXAMPLE
-    .\installer\install.ps1
+    .\installer\install.ps1 -DryRun
 .EXAMPLE
-    .\installer\install.ps1 -Unattended -StartAtLogin -NoDesktopShortcut
+    .\installer\install.ps1 -Unattended -StartAtLogin
 #>
 [CmdletBinding()]
 param(
+    [Alias('Simulate')]
+    [switch]$DryRun,
     [switch]$Unattended,
     [switch]$StartAtLogin,
     [switch]$NoStartAtLogin,
@@ -34,7 +50,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-StrictMode -Version Latest
 
 # --------------------------------------------------------------------------
 # Constants
@@ -44,17 +59,20 @@ $StateDir    = Join-Path $env:LOCALAPPDATA 'MidiMAT'
 $StateFile   = Join-Path $StateDir 'install-state.json'
 $GitHubRepo  = 'jardaKarlik/MidiMAT'
 
-# Keep this URL+hash pair identical to app/Services/LoopMidiInstaller.cs
-# (InstallerUrl / InstallerSha256) — both verify the same vendor archive.
-$LoopMidiUrl    = 'https://www.tobias-erichsen.de/wp-content/uploads/2020/01/loopMIDISetup_1_0_16_27.zip'
-$LoopMidiSha256 = '975399EB76E2C5A1D553ECD8975AB361261CCAB8FD9412B8060B19877CB4E0D5'
+# Keep this URL+hash+version trio identical to app/Services/LoopMidiInstaller.cs
+# (InstallerUrl / InstallerSha256) — both verify and pin the same vendor archive.
+$LoopMidiUrl            = 'https://www.tobias-erichsen.de/wp-content/uploads/2020/01/loopMIDISetup_1_0_16_27.zip'
+$LoopMidiSha256         = '975399EB76E2C5A1D553ECD8975AB361261CCAB8FD9412B8060B19877CB4E0D5'
+$PinnedLoopMidiVersion  = '1.0.16.27'
 
-$TotalSteps = 5
+$script:Exe = $null
 
 # --------------------------------------------------------------------------
 # Presentation helpers
 # --------------------------------------------------------------------------
 function Write-Banner {
+    # Slant-font ASCII art, restored from 1e2158a (installer: Slant banner and
+    # console title) - the phase/dry-run rewrite must not silently drop this.
     $art = @(
         '              _     ___ __  ______  ______',
         '   ____ ___  (_)___/ (_)  |/  /   |/_  __/',
@@ -62,29 +80,35 @@ function Write-Banner {
         ' / / / / / / / /_/ / / /  / / ___ |/ /    ',
         '/_/ /_/ /_/_/\__,_/_/_/  /_/_/  |_/_/     '
     )
-    try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup' } catch { }
     Write-Host ''
     foreach ($line in $art) { Write-Host $line -ForegroundColor Cyan }
     Write-Host ''
     Write-Host '  Traktor -> OBS / Streamlabs glow overlay, driven by your MIDI controller.' -ForegroundColor DarkCyan
     Write-Host '  No extra camera or video processing - just MIDI in, glow out.' -ForegroundColor DarkCyan
     Write-Host ''
-    Write-Host '  installer v1.0 - per-user install, no admin needed' -ForegroundColor DarkGray
+    Write-Host '  installer v2.0 - per-user install/upgrade' -ForegroundColor DarkGray
+    if ($DryRun) {
+        Write-Host '  DRY RUN MODE - nothing will be downloaded, installed, copied, or written.' -ForegroundColor Magenta
+    }
     Write-Host ''
 }
 
-function Set-StepTitle {
-    param([int]$Step, [string]$Label)
-    $title = "MidiMAT Setup [$Step/$TotalSteps] $Label"
+function Write-PhaseHeader {
+    param([int]$Phase, [string]$Name)
+    $suffix = if ($DryRun) { ' (DRY RUN)' } else { '' }
+    $title = "MidiMAT Setup [$Phase/4] $Name$suffix"
     try { $Host.UI.RawUI.WindowTitle = $title } catch { }
     Write-Host ''
-    Write-Host "[$Step/$TotalSteps] $Label" -ForegroundColor Yellow
-    Write-Host ('-' * ($Label.Length + 10)) -ForegroundColor DarkGray
+    $bar = '-' * 60
+    Write-Host $bar -ForegroundColor Cyan
+    Write-Host "  PHASE $Phase/4 - $Name$suffix" -ForegroundColor Cyan
+    Write-Host $bar -ForegroundColor Cyan
 }
 
 function Write-Info  { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor DarkCyan }
 function Write-Ok    { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor Green }
 function Write-Warn2 { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor Yellow }
+function Write-Plan  { param([string]$Msg) Write-Host "  [DRY RUN] would $Msg" -ForegroundColor Magenta }
 
 function Ask-YesNo {
     param([string]$Question, [bool]$Default = $true)
@@ -99,33 +123,159 @@ function Ask-YesNo {
     }
 }
 
+function Ask-Choice {
+    param([string]$Question, [string[]]$Options, [int]$Default = 0)
+    if ($Unattended) { return $Default }
+    Write-Host "  $Question" -ForegroundColor Yellow
+    for ($i = 0; $i -lt $Options.Count; $i++) {
+        Write-Host ("    {0}) {1}" -f ($i + 1), $Options[$i])
+    }
+    while ($true) {
+        $resp = Read-Host "  Choice [1-$($Options.Count)] (default $($Default + 1))"
+        if ([string]::IsNullOrWhiteSpace($resp)) { return $Default }
+        if ($resp -match '^\d+$' -and [int]$resp -ge 1 -and [int]$resp -le $Options.Count) {
+            return [int]$resp - 1
+        }
+        Write-Host '  Please enter a number from the list.' -ForegroundColor Red
+    }
+}
+
+function Compare-VersionSafe {
+    param($A, $B)
+    try { return ([version]$A).CompareTo([version]$B) } catch { return $null }
+}
+
 # --------------------------------------------------------------------------
-# loopMIDI (same checks as app/Services/DependencyChecker.cs CheckLoopMidi)
+# Phase 1 — Prerequisites (read-only; same checks the exact same way whether
+# -DryRun is set or not, since nothing here mutates anything)
 # --------------------------------------------------------------------------
-function Test-LoopMidiInstalled {
+function Get-WindowsInfo {
+    $os = Get-CimInstance Win32_OperatingSystem
+    [pscustomobject]@{ Caption = $os.Caption; Build = $os.Version; Arch = $env:PROCESSOR_ARCHITECTURE }
+}
+
+function Test-WebView2Runtime {
+    $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    foreach ($hive in 'HKLM:', 'HKCU:') {
+        $path = "$hive\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid"
+        if (Test-Path $path) {
+            $pv = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).pv
+            return [pscustomobject]@{ Found = $true; Version = $pv }
+        }
+    }
+    [pscustomobject]@{ Found = $false; Version = $null }
+}
+
+# Mirrors app/Services/DependencyChecker.cs CheckLoopMidi, but also returns the
+# installed DisplayVersion (or $null if loopMIDI isn't installed at all, "" if
+# installed but the version can't be read).
+function Get-LoopMidiInstalledVersion {
     $keys = @(
         'HKCU:\SOFTWARE\Tobias Erichsen\loopMIDI',
         'HKLM:\SOFTWARE\Tobias Erichsen\loopMIDI',
         'HKLM:\SOFTWARE\Tobias Erichsen',
         'HKLM:\SOFTWARE\WOW6432Node\Tobias Erichsen'
     )
-    foreach ($k in $keys) { if (Test-Path $k) { return $true } }
+    $present = $false
+    foreach ($k in $keys) { if (Test-Path $k) { $present = $true; break } }
 
     $uninstallRoots = @(
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
+    $version = $null
     foreach ($root in $uninstallRoots) {
         $hit = Get-ItemProperty -Path $root -ErrorAction SilentlyContinue |
-               Where-Object { $_.DisplayName -eq 'loopMIDI' }
-        if ($hit) { return $true }
+               Where-Object { $_.PSObject.Properties.Name -contains 'DisplayName' -and $_.DisplayName -eq 'loopMIDI' } |
+               Select-Object -First 1
+        if ($hit) { $present = $true; $version = $hit.DisplayVersion; break }
     }
-    return $false
+
+    if (-not $present) { return $null }
+    if ($version) { return $version }
+    return ''
 }
 
+function Test-MidiMatInstalled {
+    $exe = Join-Path $InstallRoot 'MidiMAT.exe'
+    if (-not (Test-Path $exe)) { return [pscustomobject]@{ Found = $false; Version = $null; Path = $exe } }
+    $ver = (Get-Item $exe).VersionInfo.FileVersion
+    [pscustomobject]@{ Found = $true; Version = $ver; Path = $exe }
+}
+
+# Mirrors app/Services/TraktorConfig.cs FindSettingsFile (newest Traktor*\Traktor
+# Settings.tsi across the known Documents roots, OneDrive included).
+function Test-TraktorSettings {
+    $roots = @(
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Native Instruments'),
+        (Join-Path $env:USERPROFILE 'Documents\Native Instruments'),
+        (Join-Path $env:USERPROFILE 'OneDrive\Documents\Native Instruments')
+    ) | Select-Object -Unique
+
+    $best = $null
+    $bestTime = [datetime]::MinValue
+    foreach ($root in $roots) {
+        if (-not (Test-Path $root)) { continue }
+        Get-ChildItem -Path $root -Directory -Filter 'Traktor*' -ErrorAction SilentlyContinue | ForEach-Object {
+            $tsi = Join-Path $_.FullName 'Traktor Settings.tsi'
+            if (Test-Path $tsi) {
+                $t = (Get-Item $tsi).LastWriteTimeUtc
+                if ($t -gt $bestTime) { $bestTime = $t; $best = $tsi }
+            }
+        }
+    }
+    if ($best) { [pscustomobject]@{ Found = $true; Path = $best } } else { [pscustomobject]@{ Found = $false; Path = $null } }
+}
+
+function Test-ObsStudio {
+    if (Test-Path 'HKLM:\SOFTWARE\OBS Studio') {
+        $v = (Get-ItemProperty 'HKLM:\SOFTWARE\OBS Studio' -ErrorAction SilentlyContinue).Version
+        return [pscustomobject]@{ Found = $true; Detail = if ($v) { "registry, v$v" } else { 'registry key present' } }
+    }
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        foreach ($rel in 'obs-studio\bin\64bit\obs64.exe', 'obs-studio\bin\32bit\obs32.exe') {
+            $p = Join-Path $root $rel
+            if (Test-Path $p) { return [pscustomobject]@{ Found = $true; Detail = $p } }
+        }
+    }
+    [pscustomobject]@{ Found = $false; Detail = $null }
+}
+
+function Invoke-Phase1-Prerequisites {
+    Write-PhaseHeader 1 'Prerequisites'
+
+    $win = Get-WindowsInfo
+    Write-Host "  Windows:   $($win.Caption) (build $($win.Build), $($win.Arch))"
+
+    $wv2 = Test-WebView2Runtime
+    Write-Host "  WebView2:  $(if ($wv2.Found) { "present$(if ($wv2.Version) { ", v$($wv2.Version)" })" } else { 'NOT FOUND' })"
+
+    $script:LoopMidiInstalledVersion = Get-LoopMidiInstalledVersion
+    $loopMidiLine = if ($null -eq $script:LoopMidiInstalledVersion) { 'not installed' }
+                    elseif ($script:LoopMidiInstalledVersion) { "installed, v$($script:LoopMidiInstalledVersion)" }
+                    else { 'installed (version unknown)' }
+    Write-Host "  loopMIDI:  $loopMidiLine"
+
+    $script:MidiMatInstalled = Test-MidiMatInstalled
+    $midimatLine = if ($script:MidiMatInstalled.Found) { "installed, v$($script:MidiMatInstalled.Version) at $InstallRoot" } else { 'not installed' }
+    Write-Host "  MidiMAT:   $midimatLine"
+
+    $traktor = Test-TraktorSettings
+    Write-Host "  Traktor:   $(if ($traktor.Found) { "settings found - $($traktor.Path)" } else { 'not found' })"
+
+    $obs = Test-ObsStudio
+    Write-Host "  OBS:       $(if ($obs.Found) { $obs.Detail } else { 'not found' })"
+}
+
+# --------------------------------------------------------------------------
+# Phase 2 — Install (install what's missing, update what's outdated)
+# --------------------------------------------------------------------------
 function Install-LoopMidi {
-    if (Test-LoopMidiInstalled) {
+    param([switch]$Force)
+
+    if (-not $Force -and $null -ne $script:LoopMidiInstalledVersion) {
         Write-Ok 'loopMIDI is already installed - skipping.'
         return
     }
@@ -136,7 +286,7 @@ function Install-LoopMidi {
         Invoke-WebRequest -Uri $LoopMidiUrl -OutFile $zipPath -UseBasicParsing
     } catch {
         Write-Warn2 "Download failed: $($_.Exception.Message)"
-        Write-Warn2 'MidiMAT''s own Setup Wizard will retry this on first launch. Manual fallback:'
+        Write-Warn2 "MidiMAT's own Setup Wizard will retry this on first launch. Manual fallback:"
         Write-Warn2 'https://www.tobias-erichsen.de/software/loopmidi.html'
         return
     }
@@ -145,7 +295,7 @@ function Install-LoopMidi {
     if ($actualHash -ne $LoopMidiSha256) {
         Remove-Item $zipPath -ErrorAction SilentlyContinue
         Write-Warn2 "SHA-256 mismatch (got $actualHash) - refusing to run an unverified installer."
-        Write-Warn2 'MidiMAT''s own Setup Wizard will retry this on first launch.'
+        Write-Warn2 "MidiMAT's own Setup Wizard will retry this on first launch."
         return
     }
     Write-Ok 'SHA-256 verified.'
@@ -168,44 +318,46 @@ function Install-LoopMidi {
             -Verb RunAs -Wait
     } catch {
         Write-Warn2 'Elevation was declined or the installer failed to launch.'
-        Write-Warn2 'MidiMAT''s own Setup Wizard will offer this step again.'
+        Write-Warn2 "MidiMAT's own Setup Wizard will offer this step again."
         Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
         return
     }
     Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
     Start-Sleep -Seconds 2
-    if (Test-LoopMidiInstalled) {
-        Write-Ok 'loopMIDI installed.'
+    $script:LoopMidiInstalledVersion = Get-LoopMidiInstalledVersion
+    if ($null -ne $script:LoopMidiInstalledVersion) {
+        Write-Ok "loopMIDI installed (v$($script:LoopMidiInstalledVersion))."
     } else {
-        Write-Warn2 'Could not confirm loopMIDI installed - MidiMAT''s Setup Wizard will retry.'
+        Write-Warn2 "Could not confirm loopMIDI installed - MidiMAT's Setup Wizard will retry."
     }
 }
 
-# --------------------------------------------------------------------------
-# Resolve what to install
-# --------------------------------------------------------------------------
-function Resolve-Source {
+# Local-only source lookup, no network — used by both the dry-run preview and
+# the real resolver below, so they can never disagree about what a local build is.
+function Find-LocalDist {
     if ($SourcePath) {
-        $resolved = (Resolve-Path $SourcePath).Path
-        if (-not (Test-Path (Join-Path $resolved 'MidiMAT.exe'))) {
-            throw "No MidiMAT.exe found under -SourcePath '$resolved'."
-        }
-        return $resolved
+        $resolved = (Resolve-Path $SourcePath -ErrorAction SilentlyContinue).Path
+        if ($resolved -and (Test-Path (Join-Path $resolved 'MidiMAT.exe'))) { return $resolved }
+        return $null
     }
-
     $repoDist = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'
-    if (Test-Path (Join-Path $repoDist 'MidiMAT.exe')) {
-        Write-Info "Using local build: $repoDist"
-        return $repoDist
-    }
+    if (Test-Path (Join-Path $repoDist 'MidiMAT.exe')) { return $repoDist }
+    return $null
+}
 
-    Write-Info 'No local build found - fetching the latest GitHub release...'
+function Resolve-Source {
+    $local = Find-LocalDist
+    if ($local) {
+        Write-Info "Using local build: $local"
+        return $local
+    }
+    if ($SourcePath) { throw "No MidiMAT.exe found under -SourcePath '$SourcePath'." }
+
+    Write-Info "No local build found - fetching the latest GitHub release for $GitHubRepo..."
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases/latest" -UseBasicParsing
     $asset = $release.assets | Where-Object { $_.name -like '*.zip' -or $_.name -eq 'MidiMAT.exe' } | Select-Object -First 1
-    if (-not $asset) {
-        throw "No usable release asset found for $GitHubRepo. Pass -SourcePath to install from a local build."
-    }
+    if (-not $asset) { throw "No usable release asset found for $GitHubRepo. Pass -SourcePath to install from a local build." }
 
     $downloadPath = Join-Path $env:TEMP $asset.name
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $downloadPath -UseBasicParsing
@@ -216,9 +368,7 @@ function Resolve-Source {
         $expected = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape($asset.name) } |
                      ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -First 1)
         $actual = (Get-FileHash -Path $downloadPath -Algorithm SHA256).Hash
-        if ($expected -and $actual -ne $expected) {
-            throw 'Downloaded release asset failed checksum verification - aborting.'
-        }
+        if ($expected -and $actual -ne $expected) { throw 'Downloaded release asset failed checksum verification - aborting.' }
         Write-Ok 'Release asset checksum verified.'
     } else {
         Write-Warn2 'This release has no published checksum file yet - the download could not be verified.'
@@ -230,7 +380,6 @@ function Resolve-Source {
         Expand-Archive -Path $downloadPath -DestinationPath $dir -Force
         return $dir
     }
-
     $dir = Join-Path $env:TEMP "midimat-release-$([guid]::NewGuid())"
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     Copy-Item $downloadPath (Join-Path $dir 'MidiMAT.exe')
@@ -258,6 +407,78 @@ function Install-App {
     return $exe
 }
 
+function Invoke-Phase2-Install {
+    Write-PhaseHeader 2 'Install'
+
+    # --- loopMIDI: install if missing, offer an update if outdated, skip if current ---
+    if ($null -eq $script:LoopMidiInstalledVersion) {
+        if ($DryRun) {
+            Write-Plan "download loopMIDI from $LoopMidiUrl"
+            Write-Plan "verify its SHA-256 against $LoopMidiSha256"
+            Write-Plan 'run the extracted installer silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART) - this needs a UAC prompt'
+        } else {
+            Install-LoopMidi
+        }
+    } else {
+        $cmp = Compare-VersionSafe $script:LoopMidiInstalledVersion $PinnedLoopMidiVersion
+        if ($null -eq $cmp) {
+            Write-Info 'loopMIDI is installed (version unreadable) - leaving it as-is.'
+        } elseif ($cmp -ge 0) {
+            Write-Ok "loopMIDI v$($script:LoopMidiInstalledVersion) is current (pinned v$PinnedLoopMidiVersion) - skipping."
+        } else {
+            if ($DryRun) {
+                Write-Plan "offer to update loopMIDI v$($script:LoopMidiInstalledVersion) -> v$PinnedLoopMidiVersion (same download+verify+silent-install as a fresh install)"
+            } else {
+                $doUpdate = Ask-YesNo "loopMIDI v$($script:LoopMidiInstalledVersion) is older than the pinned v$PinnedLoopMidiVersion. Update it?" $true
+                if ($doUpdate) { Install-LoopMidi -Force } else { Write-Info 'Keeping the existing loopMIDI version.' }
+            }
+        }
+    }
+
+    # --- MidiMAT: fresh install, in-place upgrade, or skip if current ---
+    $local = Find-LocalDist
+    if ($DryRun) {
+        if ($local) {
+            $srcVer = (Get-Item (Join-Path $local 'MidiMAT.exe')).VersionInfo.FileVersion
+            if (-not $script:MidiMatInstalled.Found) {
+                Write-Plan "copy $local (v$srcVer) -> $InstallRoot (fresh install)"
+            } else {
+                $cmp = Compare-VersionSafe $script:MidiMatInstalled.Version $srcVer
+                if ($null -ne $cmp -and $cmp -ge 0) {
+                    Write-Plan "skip - MidiMAT v$($script:MidiMatInstalled.Version) at $InstallRoot is already current"
+                } else {
+                    Write-Plan "upgrade MidiMAT v$($script:MidiMatInstalled.Version) -> v$srcVer in place at $InstallRoot"
+                    Write-Plan "keep your settings untouched (they live in $StateDir\config.json, not under $InstallRoot)"
+                }
+            }
+        } else {
+            Write-Plan "fetch the latest GitHub release for $GitHubRepo, verify its checksum if one is published, and install it the same way"
+        }
+        return
+    }
+
+    $source = Resolve-Source
+    $sourceExe = Join-Path $source 'MidiMAT.exe'
+    $sourceVersion = (Get-Item $sourceExe).VersionInfo.FileVersion
+
+    if (-not $script:MidiMatInstalled.Found) {
+        $script:Exe = Install-App -Source $source
+        Write-Ok "Installed MidiMAT v$sourceVersion to $InstallRoot"
+    } else {
+        $cmp = Compare-VersionSafe $script:MidiMatInstalled.Version $sourceVersion
+        if ($null -ne $cmp -and $cmp -ge 0) {
+            Write-Ok "MidiMAT v$($script:MidiMatInstalled.Version) is already current - skipping."
+            $script:Exe = $script:MidiMatInstalled.Path
+        } else {
+            $script:Exe = Install-App -Source $source
+            Write-Ok "Upgraded MidiMAT v$($script:MidiMatInstalled.Version) -> v$sourceVersion. Your settings were kept (they live in $StateDir\config.json, not under $InstallRoot)."
+        }
+    }
+}
+
+# --------------------------------------------------------------------------
+# Phase 3 — Config (decide + record the start preference)
+# --------------------------------------------------------------------------
 function New-AppShortcut {
     param([string]$TargetExe, [string]$LinkPath, [string]$Description)
     $shell = New-Object -ComObject WScript.Shell
@@ -268,62 +489,100 @@ function New-AppShortcut {
     $shortcut.Save()
 }
 
+function Invoke-Phase3-Config {
+    Write-PhaseHeader 3 'Config'
+
+    if ($StartAtLogin -or $NoStartAtLogin -or $DesktopShortcut -or $NoDesktopShortcut) {
+        # Explicit flags from the previous version of this script — kept working.
+        $wantStartup = [bool]$StartAtLogin -and -not $NoStartAtLogin
+        $wantDesktop = [bool]$DesktopShortcut -and -not $NoDesktopShortcut
+    } else {
+        $choice = Ask-Choice -Question 'How should MidiMAT start?' -Options @(
+            'Automatically at login (Startup shortcut - stops when you log off)',
+            'Desktop icon only (you start it yourself when you want it)'
+        ) -Default 0
+        $wantStartup = ($choice -eq 0)
+        $wantDesktop = ($choice -eq 1)
+    }
+
+    $state = [ordered]@{
+        InstallRoot     = $InstallRoot
+        StartAtLogin    = $wantStartup
+        DesktopShortcut = $wantDesktop
+        StartupLink     = (Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk')
+        DesktopLink     = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk')
+        InstalledAt     = (Get-Date).ToString('o')
+    }
+
+    if ($DryRun) {
+        Write-Plan "write $StateFile with:"
+        ($state | ConvertTo-Json) -split "`r?`n" | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+    } else {
+        New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
+        $state | ConvertTo-Json | Set-Content -Path $StateFile -Encoding UTF8
+        Write-Ok "Wrote $StateFile"
+    }
+
+    return $state
+}
+
+# --------------------------------------------------------------------------
+# Phase 4 — Start (act on Phase 3's choice: shortcut + launch)
+# --------------------------------------------------------------------------
+function Invoke-Phase4-Start {
+    param($State)
+    Write-PhaseHeader 4 'Start'
+
+    if ($State.StartAtLogin) {
+        if ($DryRun) {
+            Write-Plan "create a Startup shortcut at $($State.StartupLink) -> MidiMAT.exe"
+        } else {
+            New-AppShortcut -TargetExe $script:Exe -LinkPath $State.StartupLink -Description 'Start MidiMAT at login'
+            Write-Ok 'Added to Startup - launches at login, exits automatically when you log off.'
+        }
+    } elseif (Test-Path $State.StartupLink) {
+        if ($DryRun) { Write-Plan "remove the existing Startup shortcut at $($State.StartupLink)" }
+        else { Remove-Item $State.StartupLink -Force; Write-Info 'Removed an existing Startup shortcut.' }
+    }
+
+    if ($State.DesktopShortcut) {
+        if ($DryRun) {
+            Write-Plan "create a Desktop shortcut at $($State.DesktopLink) -> MidiMAT.exe"
+        } else {
+            New-AppShortcut -TargetExe $script:Exe -LinkPath $State.DesktopLink -Description 'MidiMAT'
+            Write-Ok 'Desktop shortcut created.'
+        }
+    } elseif (Test-Path $State.DesktopLink) {
+        if ($DryRun) { Write-Plan "remove the existing Desktop shortcut at $($State.DesktopLink)" }
+        else { Remove-Item $State.DesktopLink -Force }
+    }
+
+    if ($DryRun) {
+        Write-Plan "launch MidiMAT.exe from $InstallRoot (its Setup Wizard checks Traktor/OBS/server)"
+    } else {
+        Write-Info "Launching MidiMAT - its own Setup Wizard checks Traktor, OBS and the local server."
+        Start-Process -FilePath $script:Exe
+    }
+}
+
 # ============================================================================
 # Main
 # ============================================================================
 Write-Banner
 
-Set-StepTitle 1 'loopMIDI'
-Install-LoopMidi
+Invoke-Phase1-Prerequisites
+Invoke-Phase2-Install
+$finalState = Invoke-Phase3-Config
+Invoke-Phase4-Start -State $finalState
 
-Set-StepTitle 2 'Installing MidiMAT'
-$source = Resolve-Source
-$exe = Install-App -Source $source
-Write-Ok "Installed to $InstallRoot"
-
-Set-StepTitle 3 'Preferences'
-$wantStartup = if ($StartAtLogin) { $true } elseif ($NoStartAtLogin) { $false } `
-    else { Ask-YesNo 'Start MidiMAT automatically when you log in to Windows?' $true }
-$wantDesktop = if ($DesktopShortcut) { $true } elseif ($NoDesktopShortcut) { $false } `
-    else { Ask-YesNo 'Create a desktop shortcut?' $true }
-
-Set-StepTitle 4 'Shortcuts'
-$startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk'
-$desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk'
-
-if ($wantStartup) {
-    New-AppShortcut -TargetExe $exe -LinkPath $startupLink -Description 'Start MidiMAT at login'
-    Write-Ok 'Added to Startup - MidiMAT launches after you log in, and exits automatically when you log off (it is a normal per-session app, not a service).'
-} elseif (Test-Path $startupLink) {
-    Remove-Item $startupLink -Force
-    Write-Info 'Removed an existing Startup shortcut (you chose not to autostart).'
-}
-
-if ($wantDesktop) {
-    New-AppShortcut -TargetExe $exe -LinkPath $desktopLink -Description 'MidiMAT'
-    Write-Ok 'Desktop shortcut created.'
-} elseif (Test-Path $desktopLink) {
-    Remove-Item $desktopLink -Force
-}
-
-New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
-[ordered]@{
-    InstallRoot     = $InstallRoot
-    StartAtLogin    = $wantStartup
-    DesktopShortcut = $wantDesktop
-    StartupLink     = $startupLink
-    DesktopLink     = $desktopLink
-    InstalledAt     = (Get-Date).ToString('o')
-} | ConvertTo-Json | Set-Content -Path $StateFile -Encoding UTF8
-
-Set-StepTitle 5 'Done'
 Write-Host ''
-Write-Ok 'MidiMAT is installed.'
-Write-Host "  Location:       $InstallRoot"
-Write-Host "  Start at login: $wantStartup"
-Write-Host "  Desktop icon:   $wantDesktop"
-Write-Host ''
-Write-Info 'Launching MidiMAT - its own Setup Wizard checks Traktor, OBS and the local'
-Write-Info 'server, and walks you through anything this script could not safely do.'
-Start-Process -FilePath $exe
-try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup - done' } catch { }
+if ($DryRun) {
+    Write-Ok 'Dry run complete - nothing on this machine was changed.'
+    try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup - dry run complete' } catch { }
+} else {
+    Write-Ok 'MidiMAT setup complete.'
+    Write-Host "  Location:       $InstallRoot"
+    Write-Host "  Start at login: $($finalState.StartAtLogin)"
+    Write-Host "  Desktop icon:   $($finalState.DesktopShortcut)"
+    try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup - done' } catch { }
+}

@@ -16,11 +16,30 @@ itself — only loopMIDI's own vendor installer elevates), asks two questions (s
 login, desktop shortcut), and hands off to MidiMAT's own in-app Setup Wizard for the
 Traktor/OBS/server checks it can't safely duplicate from outside the app.
 
+Preview only — runs all four phases' checks and prints exactly what it would
+download/install/copy/write, but changes nothing:
+
+```powershell
+.\installer\install.ps1 -DryRun
+```
+
 Unattended (CI / scripted):
 
 ```powershell
 .\installer\install.ps1 -Unattended -StartAtLogin -NoDesktopShortcut
 ```
+
+The script runs as four phases (also shown in the console title as it goes):
+1. **Prerequisites** — read-only checks: Windows version/arch, WebView2, loopMIDI
+   (present? which version?), MidiMAT (installed already? which version?), Traktor,
+   OBS.
+2. **Install** — installs loopMIDI if missing, offers to update it if the pinned
+   version is newer, skips if current; installs MidiMAT fresh or upgrades it in
+   place (your settings in `%LOCALAPPDATA%\MidiMAT\config.json` are never touched
+   by this — only the `Programs\MidiMAT` binaries are replaced).
+3. **Config** — asks how MidiMAT should start (login vs. desktop icon only) and
+   records the choice in `install-state.json`.
+4. **Start** — creates/removes the corresponding shortcut and launches the app.
 
 To remove it:
 

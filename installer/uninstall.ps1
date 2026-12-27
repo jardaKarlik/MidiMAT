@@ -45,10 +45,16 @@ if (Test-Path $StateFile) {
     try { $state = Get-Content $StateFile -Raw | ConvertFrom-Json } catch { $state = $null }
 }
 
-$startupLink = if ($state -and $state.StartupLink) { $state.StartupLink } `
-    else { Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk' }
-$desktopLink = if ($state -and $state.DesktopLink) { $state.DesktopLink } `
-    else { Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk' }
+function Get-StateValue {
+    param($State, [string]$Name)
+    if ($State -and ($State.PSObject.Properties.Name -contains $Name)) { return $State.$Name }
+    return $null
+}
+
+$startupLink = Get-StateValue $state 'StartupLink'
+if (-not $startupLink) { $startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk' }
+$desktopLink = Get-StateValue $state 'DesktopLink'
+if (-not $desktopLink) { $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk' }
 
 foreach ($link in @($startupLink, $desktopLink)) {
     if (Test-Path $link) {
