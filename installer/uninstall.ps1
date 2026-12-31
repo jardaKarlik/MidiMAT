@@ -54,9 +54,11 @@ function Get-StateValue {
 $startupLink = Get-StateValue $state 'StartupLink'
 if (-not $startupLink) { $startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk' }
 $desktopLink = Get-StateValue $state 'DesktopLink'
-if (-not $desktopLink) { $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk' }
+if (-not $desktopLink) { $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'run.cmd' }
+# Older installs created a Desktop .lnk instead of run.cmd - clean that up too if present.
+$legacyDesktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk'
 
-foreach ($link in @($startupLink, $desktopLink)) {
+foreach ($link in @($startupLink, $desktopLink, $legacyDesktopLink)) {
     if (Test-Path $link) {
         Remove-Item $link -Force
         Write-Host "  Removed $link" -ForegroundColor Green
@@ -71,6 +73,8 @@ if (Test-Path $InstallRoot) {
 }
 
 if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
+$setupDir = Join-Path $StateDir 'setup'
+if (Test-Path $setupDir) { Remove-Item $setupDir -Recurse -Force }
 if ((Test-Path $StateDir) -and -not (Get-ChildItem $StateDir -ErrorAction SilentlyContinue)) {
     Remove-Item $StateDir -Force -ErrorAction SilentlyContinue
 }

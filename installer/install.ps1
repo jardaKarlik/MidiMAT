@@ -98,6 +98,7 @@ if ($SourcePath -and -not (Test-Path $SourcePath)) {
 $InstallRoot = Join-Path $env:LOCALAPPDATA 'Programs\MidiMAT'
 $StateDir    = Join-Path $env:LOCALAPPDATA 'MidiMAT'
 $StateFile   = Join-Path $StateDir 'install-state.json'
+$SetupDir    = Join-Path $StateDir 'setup'
 $GitHubRepo  = 'jardaKarlik/MidiMAT'
 
 # Keep this URL+hash+version trio identical to app/Services/LoopMidiInstaller.cs
@@ -445,7 +446,26 @@ function Install-App {
 
     $exe = Join-Path $InstallRoot 'MidiMAT.exe'
     if (-not (Test-Path $exe)) { throw "MidiMAT.exe missing after copy - bad source layout at $Source" }
+
     return $exe
+}
+
+# Puts the launcher in $InstallRoot, and keeps a copy of setup in $SetupDir so the
+# Desktop run.cmd can re-run it even after $InstallRoot has been deleted. Neither
+# file is part of $Source (a dotnet publish folder or GitHub release layout).
+function Save-SetupFiles {
+    $runCmd = Join-Path $PSScriptRoot 'run.cmd'
+    if (-not (Test-Path $runCmd)) {
+        Write-Warn2 'run.cmd not found next to install.ps1 - the Desktop icon (if chosen) will not be created.'
+        return
+    }
+    Copy-Item -Path $runCmd -Destination (Join-Path $InstallRoot 'run.cmd') -Force
+
+    # When setup is re-run from $SetupDir, the files are already where they belong.
+    if ($PSScriptRoot -eq $SetupDir) { return }
+    New-Item -ItemType Directory -Path $SetupDir -Force | Out-Null
+    Copy-Item -Path $PSCommandPath -Destination (Join-Path $SetupDir 'install.ps1') -Force
+    Copy-Item -Path $runCmd -Destination (Join-Path $SetupDir 'run.cmd') -Force
 }
 
 function Invoke-Phase2-Install {
@@ -497,6 +517,7 @@ function Invoke-Phase2-Install {
         } else {
             Write-Plan "fetch the latest GitHub release for $GitHubRepo, verify its checksum if one is published, and install it the same way"
         }
+        Write-Plan "save run.cmd to $InstallRoot, and a copy of setup to $SetupDir"
         return
     }
 
@@ -517,6 +538,9 @@ function Invoke-Phase2-Install {
             Write-Ok "Upgraded MidiMAT v$($script:MidiMatInstalled.Version) -> v$sourceVersion. Your settings were kept (they live in $StateDir\config.json, not under $InstallRoot)."
         }
     }
+
+    # Also when the app was already current, so older installs get the launcher too.
+    Save-SetupFiles
 }
 
 # --------------------------------------------------------------------------
@@ -553,7 +577,7 @@ function Invoke-Phase3-Config {
         StartAtLogin    = $wantStartup
         DesktopShortcut = $wantDesktop
         StartupLink     = (Join-Path ([Environment]::GetFolderPath('Startup')) 'MidiMAT.lnk')
-        DesktopLink     = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MidiMAT.lnk')
+        DesktopLink     = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'run.cmd')
         InstalledAt     = (Get-Date).ToString('o')
     }
 
@@ -590,13 +614,18 @@ function Invoke-Phase4-Start {
 
     if ($State.DesktopShortcut) {
         if ($DryRun) {
-            Write-Plan "create a Desktop shortcut at $($State.DesktopLink) -> MidiMAT.exe"
+            Write-Plan "copy run.cmd to $($State.DesktopLink) (starts MidiMAT, or re-runs setup if it's ever missing)"
         } else {
-            New-AppShortcut -TargetExe $script:Exe -LinkPath $State.DesktopLink -Description 'MidiMAT'
-            Write-Ok 'Desktop shortcut created.'
+            $runCmd = Join-Path $InstallRoot 'run.cmd'
+            if (Test-Path $runCmd) {
+                Copy-Item -Path $runCmd -Destination $State.DesktopLink -Force
+                Write-Ok 'Desktop icon (run.cmd) created.'
+            } else {
+                Write-Warn2 "run.cmd missing from $InstallRoot - skipping the Desktop icon."
+            }
         }
     } elseif (Test-Path $State.DesktopLink) {
-        if ($DryRun) { Write-Plan "remove the existing Desktop shortcut at $($State.DesktopLink)" }
+        if ($DryRun) { Write-Plan "remove the existing Desktop icon at $($State.DesktopLink)" }
         else { Remove-Item $State.DesktopLink -Force }
     }
 
@@ -612,6 +641,31 @@ function Invoke-Phase4-Start {
 # Main
 # ============================================================================
 Write-Banner
+
+# --- Early gate: if MidiMAT is already installed, let the user choose. -------
+# Runs before the heavyweight Phase 1 checks so a "just launch it" is instant.
+# Skipped when -DryRun (dry run always simulates the full flow) or -Unattended
+# (scripted installs never pause on this).
+$earlyExe = Join-Path $InstallRoot 'MidiMAT.exe'
+if (-not $DryRun -and -not $Unattended -and (Test-Path $earlyExe)) {
+    $earlyVer = (Get-Item $earlyExe).VersionInfo.FileVersion
+    Write-Host ''
+    Write-Host "  MidiMAT v$earlyVer is already installed at:" -ForegroundColor Yellow
+    Write-Host "  $InstallRoot" -ForegroundColor Yellow
+    Write-Host ''
+    $earlyChoice = Ask-Choice -Question 'What would you like to do?' -Options @(
+        'Run MidiMAT (just launch the app)',
+        'Reinstall / upgrade (run the full setup again)'
+    ) -Default 0
+    if ($earlyChoice -eq 0) {
+        Write-Info 'Launching MidiMAT...'
+        Start-Process -FilePath $earlyExe
+        try { $Host.UI.RawUI.WindowTitle = 'MidiMAT' } catch { }
+        exit 0
+    }
+    Write-Host ''
+    Write-Info 'Continuing with a full reinstall...'
+}
 
 Invoke-Phase1-Prerequisites
 Invoke-Phase2-Install
