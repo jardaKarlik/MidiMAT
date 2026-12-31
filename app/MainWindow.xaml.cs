@@ -1,5 +1,5 @@
 using System.Text.Json;
-using System.Windows.Input;
+
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -24,25 +24,12 @@ public sealed partial class MainWindow : Window
 
     private AppWindow? _appWindow;
 
-    /// <summary>
-    /// Stays false until the tray's Quit is chosen. While false, closing the window
-    /// hides it to the tray instead of exiting, so the sidecar keeps serving the
-    /// OBS Browser Source.
-    /// </summary>
-    private bool _reallyQuitting;
-
-    /// <summary>Only explain "still running in the tray" once per session.</summary>
-    private bool _explainedTray;
-
     public MainWindow()
     {
         InitializeComponent();
         Title = "MidiMAT";
 
-        // Window.Closed cannot be cancelled; AppWindow.Closing can, which is how we
-        // turn "close" into "hide to tray" without losing the sidecar.
         _appWindow = AppWindow;
-        _appWindow.Closing += OnAppWindowClosing;
         SetWindowIcon();
 
         // Do not await here (ctor cannot be async); the Loaded handler does the async init.
@@ -51,7 +38,6 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _sidecar?.Dispose();
-            DisposeTray();
         };
     }
 
@@ -109,9 +95,6 @@ public sealed partial class MainWindow : Window
 
         _setup = new SetupService(_config, _sidecar);
         _setup.ProgressChanged += OnSetupProgress;
-
-        // Tray as early as practical: it is the only way back once the window is hidden.
-        InitTray();
 
         core.NavigationCompleted += (_, _) =>
         {
@@ -503,69 +486,22 @@ public sealed partial class MainWindow : Window
     // ----------------------------------------------------------------------
 
     /// <summary>
-    /// Create the tray icon. The image comes from <c>Assets\MidiMAT.ico</c> next to the
-    /// EXE (copied by MidiMAT.csproj); if that is missing we fall back to the icon
-    /// embedded in our own executable by <c>&lt;ApplicationIcon&gt;</c>.
-    /// </summary>
-    private void InitTray()
-    {
-        try
-        {
-            Tray.Icon = LoadTrayIcon();
-            Tray.LeftClickCommand = new TrayRelayCommand(ShowFromTray);
-            Tray.ForceCreate();
-            LogToFile($"tray: created={Tray.IsCreated}");
-        }
-        catch (Exception ex)
-        {
-            // A missing tray icon degrades the app; it must not take it down.
-            LogToFile($"tray init failed: {ex}");
-        }
-    }
-
-    private static System.Drawing.Icon? LoadTrayIcon()
-    {
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "MidiMAT.ico");
-        if (File.Exists(icoPath))
-        {
-            return new System.Drawing.Icon(icoPath);
-        }
-
-        // Single-file publish keeps the icon inside the EXE rather than on disk.
-        var exe = Environment.ProcessPath;
-        return exe is null ? null : System.Drawing.Icon.ExtractAssociatedIcon(exe);
-    }
-
-    /// <summary>
     /// Give the window its own taskbar / Alt+Tab icon.
     ///
     /// WinUI 3 registers its window class <b>without</b> an icon, so
     /// <c>&lt;ApplicationIcon&gt;</c> — which only populates the EXE's resources — never
     /// reaches the taskbar and the window falls back to Windows' generic app glyph.
-    /// <see cref="AppWindow.SetIcon(string)"/> is the supported fix. (The tray icon is a
-    /// separate path: it loads <c>Assets\MidiMAT.ico</c> itself.)
+    /// <see cref="AppWindow.SetIcon(string)"/> is the supported fix.
     /// </summary>
     private void SetWindowIcon()
     {
         try
         {
             var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "MidiMAT.ico");
-
             if (!File.Exists(icoPath))
             {
-                // Single-file publish may not have extracted it — fall back to the icon
-                // embedded in our own executable by <ApplicationIcon>.
-                var exe = Environment.ProcessPath;
-                var embedded = exe is null ? null : System.Drawing.Icon.ExtractAssociatedIcon(exe);
-                if (embedded is null)
-                {
-                    LogToFile("window icon: no .ico on disk and none embedded in the EXE");
-                    return;
-                }
-
-                icoPath = Path.Combine(Path.GetTempPath(), "MidiMAT-window.ico");
-                using var stream = File.Create(icoPath);
-                embedded.Save(stream);
+                LogToFile("window icon: Assets\\MidiMAT.ico not found on disk");
+                return;
             }
 
             AppWindow.SetIcon(icoPath);
@@ -575,101 +511,6 @@ public sealed partial class MainWindow : Window
         {
             LogToFile($"window icon failed: {ex}");
         }
-    }
-
-    private void DisposeTray()
-    {
-        try
-        {
-            Tray.Dispose();
-        }
-        catch
-        {
-            // Already torn down by the runtime; nothing useful to do.
-        }
-    }
-
-    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
-    {
-        if (_reallyQuitting)
-        {
-            return;
-        }
-
-        // Keep the sidecar alive: the overlay in OBS talks to it over localhost, so
-        // exiting here would black out the Browser Source mid-set.
-        args.Cancel = true;
-        _appWindow?.Hide();
-
-        if (!_explainedTray)
-        {
-            _explainedTray = true;
-            try
-            {
-                Tray.ShowNotification(
-                    "MidiMAT is still running",
-                    "Your overlay in OBS keeps working. Click the tray icon to reopen, or use Quit MidiMAT.");
-            }
-            catch (Exception ex)
-            {
-                LogToFile($"tray notification failed: {ex}");
-            }
-        }
-    }
-
-    private void ShowFromTray()
-    {
-        try
-        {
-            _appWindow?.Show();
-            Activate();
-        }
-        catch (Exception ex)
-        {
-            LogToFile($"tray show failed: {ex}");
-        }
-    }
-
-    private void TrayShow_Click(object sender, RoutedEventArgs e) => ShowFromTray();
-
-    private void TrayOverlay_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            // Exactly the URL the streaming instructions tell people to add to OBS.
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "http://127.0.0.1:8080/overlay/index.html",
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception ex)
-        {
-            LogToFile($"tray overlay open failed: {ex}");
-        }
-    }
-
-    private void TrayQuit_Click(object sender, RoutedEventArgs e)
-    {
-        _reallyQuitting = true;
-        Close();
-    }
-
-    /// <summary>
-    /// Minimal ICommand so the tray's left click works without pulling in an MVVM toolkit.
-    /// CanExecute is constant, hence the no-op CanExecuteChanged.
-    /// </summary>
-    private sealed class TrayRelayCommand(Action action) : ICommand
-    {
-        public event EventHandler? CanExecuteChanged
-        {
-            add { }
-            remove { }
-        }
-
-        public bool CanExecute(object? parameter) => true;
-
-        public void Execute(object? parameter) => action();
     }
 
     /// <summary>
