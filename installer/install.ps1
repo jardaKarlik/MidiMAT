@@ -130,15 +130,24 @@ function Write-Framed {
         [ConsoleColor]$Color = [ConsoleColor]::Gray,
         [ConsoleColor]$BorderColor = [ConsoleColor]::DarkCyan
     )
-    # Pad or truncate the content to exactly $FrameInner chars (66).
-    if ($Text.Length -gt $script:FrameInner) {
-        $padded = $Text.Substring(0, $script:FrameInner)
+    $w = $script:FrameInner
+    if ($Text.Length -le $w) {
+        $padded = $Text.PadRight($w)
+        Write-Host $script:FrameBorderL -ForegroundColor $BorderColor -NoNewline
+        Write-Host $padded -ForegroundColor $Color -NoNewline
+        Write-Host $script:FrameBorderR -ForegroundColor $BorderColor
     } else {
-        $padded = $Text.PadRight($script:FrameInner)
+        # Wrap long text across multiple framed lines.
+        for ($i = 0; $i -lt $Text.Length; $i += $w) {
+            $chunk = $Text.Substring($i, [Math]::Min($w, $Text.Length - $i))
+            # Continuation lines get a small indent for readability.
+            if ($i -gt 0) { $chunk = '    ' + $chunk.TrimStart() }
+            $padded = $chunk.PadRight($w).Substring(0, $w)
+            Write-Host $script:FrameBorderL -ForegroundColor $BorderColor -NoNewline
+            Write-Host $padded -ForegroundColor $Color -NoNewline
+            Write-Host $script:FrameBorderR -ForegroundColor $BorderColor
+        }
     }
-    Write-Host $script:FrameBorderL -ForegroundColor $BorderColor -NoNewline
-    Write-Host $padded -ForegroundColor $Color -NoNewline
-    Write-Host $script:FrameBorderR -ForegroundColor $BorderColor
 }
 
 function Write-FrameDivider {
