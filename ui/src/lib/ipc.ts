@@ -16,6 +16,8 @@ export const HostMessage = {
   ServerRestart: "server:restart",
   ServerStop: "server:stop",
   ConfigSave: "config:save",
+  LoopMidiStart: "loopmidi:start",
+  OpenLogs: "open:logs",
 } as const;
 
 /** Message types the host posts to the page (C# → React). */
@@ -36,6 +38,8 @@ export type PageId = "setup-summary" | "status" | "editor" | "map-new-device" | 
 
 export interface DepsStatus {
   loopMidi: boolean;
+  /** True when the loopMIDI process is actively running (not just installed). */
+  loopMidiRunning?: boolean;
   traktor: boolean;
   obs: boolean;
   python: boolean;
@@ -108,6 +112,8 @@ export interface OutboundPayloads {
   [HostMessage.SetupComplete]: { step: number };
   [HostMessage.ServerRestart]: Record<string, never>;
   [HostMessage.ServerStop]: Record<string, never>;
+  [HostMessage.LoopMidiStart]: Record<string, never>;
+  [HostMessage.OpenLogs]: Record<string, never>;
   // Every field is optional: callers send only what changed. The wizard still
   // sends `{ skipChecks }`; the Status switches send demoMode/nhlMode/autoStart.
   [HostMessage.ConfigSave]: {

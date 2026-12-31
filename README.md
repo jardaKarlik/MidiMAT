@@ -4,9 +4,9 @@
 
 **Your DJ set, annotated live.**
 
-MidiMAT watches your Traktor controller and draws a glowing highlight around the
-matching control in your stream — so viewers can *see* every knob turn, fader move
-and button press as it happens.
+MidiMAT watches your **Traktor Kontrol X1 MK3** and **Z1 MK2** and draws a glowing
+highlight around the matching control in your stream — so viewers can *see* every
+knob turn, fader move and button press as it happens.
 
 Built for **[OBS Studio](https://obsproject.com/)** and **[Streamlabs Desktop](https://streamlabs.com/desktop)** —
 both ship a **Browser Source**, which is all MidiMAT needs. No plugin, no capture-card
@@ -29,9 +29,9 @@ compositing a subtle glow over the exact widget you're touching, in real time
 (< 50 ms), plus an optional on-screen card naming the control and its value.
 
 ```
-  Traktor KONTROL ──USB──▶ MidiMAT sidecar ──WebSocket──▶ overlay ──▶ Browser Source
-     (X1 / Z1 / F1)          MIDI → function →            (glow +      (OBS / Streamlabs,
-                             screen coordinates            label)       transparent layer)
+  X1 MK3 / Z1 MK2 ──USB──▶ Traktor Pro 4 ──loopMIDI──▶ MidiMAT ──WebSocket──▶ Browser Source
+                              Generic MIDI      virtual      sidecar      (glow overlay in
+                              out-port           port                      OBS / Streamlabs)
 ```
 
 No OBS plugin, no capture-card tricks — the overlay is a plain web page rendered by the
@@ -77,22 +77,33 @@ set, in real time, inside the stream. *(2 min)*
 | | |
 |---|---|
 | **OS** | Windows 10 (1809+) or Windows 11 |
-| **DJ software** | Traktor Pro 3 / 4 |
-| **MIDI bridge** | [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (virtual MIDI port) |
+| **DJ software** | Traktor Pro 4 |
+| **MIDI bridge** | [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) (virtual MIDI port — installed automatically by setup) |
+| **WebView2** | Microsoft WebView2 Evergreen Runtime (installed automatically; ships with Edge) |
 | **Streaming** | **OBS Studio** or **Streamlabs Desktop** — either works; both have a Browser Source |
-| **Controller** | A Traktor KONTROL device, or any MIDI controller |
+| **Controller** | **Traktor Kontrol X1 MK3** (× 2) + **Z1 MK2** — the target setup for this release |
 
 > **macOS / Linux:** not supported yet. The overlay and sidecar are portable, but the
 > virtual-MIDI bridge differs per platform.
 
 ## Download
 
-**v0.1.0** — [download `MidiMAT.exe`](https://github.com/jardaKarlik/MidiMAT/releases/tag/v0.1.0)
-(release page) · [release notes](https://github.com/jardaKarlik/MidiMAT/releases/tag/v0.1.0)
+### One-line install (PowerShell)
 
-One self-contained file — the app installs the Python sidecar to `%LOCALAPPDATA%\MidiMAT`
-on first run. Windows may warn about the unsigned download (no code-signing certificate
-yet); choose *More info → Run anyway* if you trust the source.
+```powershell
+.\installer\install.ps1
+```
+
+The installer handles everything: loopMIDI, WebView2, the MidiMAT app, default config
+for X1 MK3 / Z1 MK2, and a Desktop shortcut or Startup entry. Preview what it would do
+without changing anything:
+
+```powershell
+.\installer\install.ps1 -DryRun
+```
+
+See [`installer/README.md`](installer/README.md) for the full installer reference,
+unattended flags, and the verified-download one-liner for published releases.
 
 Prefer to build it yourself? See [Running from source](#running-from-source-developers).
 
@@ -221,12 +232,23 @@ MidiMAT/
 | Area | State |
 |---|---|
 | Glow overlay + HUD in OBS Studio / Streamlabs Desktop | ✅ working |
-| Real MIDI input + Traktor mapping resolution | ✅ working |
+| Real MIDI input + Traktor mapping resolution (X1 MK3 / Z1 MK2) | ✅ working |
 | Visual editor + auto re-fit | ✅ working |
 | Guided mapping wizard | ✅ working |
-| Desktop app (single-file EXE) | ✅ shipped — [v0.1.0](https://github.com/jardaKarlik/MidiMAT/releases/tag/v0.1.0) |
+| Desktop app (WinUI 3 + WebView2) | ✅ shipped |
+| PowerShell installer (`install.ps1`) | ✅ working |
 | Editor / Map New Device screens in the app | 🚧 still mockups (see [`docs/BACKLOG.md`](docs/BACKLOG.md)) |
-| Direct-HID input (drop the loopMIDI requirement) | 🔬 researched, not implemented |
+| NHL direct-HID input (Z1 MK2) | 🔬 experimental — Z1 MK2 decoded, X1 MK3 not yet |
+| NHL direct-HID input (X1 MK3) | 🔬 researched, not implemented |
+
+## Known limitations
+
+- **Windows only** — the shell is a WinUI 3 / WebView2 app.
+- **NHL native mode** is partially decoded: the Z1 MK2 works over HID, the X1 MK3 does not yet — use loopMIDI for now.
+- **Traktor MIDI CC range** is 0–127; keys outside its catalog are silently dropped.
+- **Traktor must be closed** while MidiMAT writes the TSI mapping.
+- **OBS browser source** must be added manually (MidiMAT provides the URL, not the source).
+- **Demo mode** is available for testing without hardware — toggle it in the Status screen.
 
 ## Contributing
 

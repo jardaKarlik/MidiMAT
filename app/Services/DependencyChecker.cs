@@ -97,6 +97,25 @@ public static class DependencyChecker
         return null;
     }
 
+    /// <summary>
+    /// Check whether the loopMIDI process is currently running (not just installed).
+    /// The sidecar needs loopMIDI actively running to open virtual MIDI ports.
+    /// </summary>
+    public static bool IsLoopMidiRunning()
+    {
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("loopMIDI");
+            if (procs.Length > 0) return true;
+            procs = System.Diagnostics.Process.GetProcessesByName("loopMIDI64");
+            return procs.Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Traktor — look for "Traktor Settings.tsi" under Documents\Native Instruments\Traktor*.
     // DESIGN_APP.md §4 says "Documents"; on many machines Documents is OneDrive-backed,

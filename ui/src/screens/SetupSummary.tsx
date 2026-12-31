@@ -23,14 +23,14 @@ const META: Record<
     icon: Cable,
     pathLabel: "Port",
     okState: "Installed",
-    fallbackDetail: "virtual MIDI port",
+    fallbackDetail: "virtual MIDI port · bridges X1 MK3 / Z1 MK2",
   },
   traktor: {
     title: "Traktor",
     icon: Disc3,
     pathLabel: "Config file",
     okState: "Configured",
-    fallbackDetail: "settings file",
+    fallbackDetail: "X1 MK3 + Z1 MK2 out-mappings",
   },
   server: {
     title: "Server",
@@ -50,9 +50,10 @@ const META: Record<
 
 const PORT_HINT = "MidiMAT";
 
-function toneFor(key: ComponentKey, present: boolean): StatusTone {
+function toneFor(key: ComponentKey, present: boolean, deps?: DepsStatus | null): StatusTone {
   if (key === "obs") return "warning";
   if (key === "server") return present ? "success" : "warning";
+  if (key === "loopMidi" && present && deps?.loopMidiRunning === false) return "warning";
   return present ? "success" : "error";
 }
 
@@ -77,11 +78,14 @@ function buildItems(deps: DepsStatus): SetupItem[] {
   return CARD_ORDER.map((key) => {
     const present = deps[key];
     const meta = META[key];
-    const state = present ? meta.okState : key === "server" ? "Starting…" : "Not detected";
+    let state = present ? meta.okState : key === "server" ? "Starting…" : "Not detected";
+    if (key === "loopMidi" && present && deps.loopMidiRunning === false) {
+      state = "Installed (not running)";
+    }
     return {
       title: meta.title,
       icon: meta.icon,
-      tone: toneFor(key, present),
+      tone: toneFor(key, present, deps),
       pulsing: key === "server" && present,
       state,
       detail: detailFor[key],

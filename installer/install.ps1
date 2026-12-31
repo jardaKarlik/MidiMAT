@@ -118,27 +118,82 @@ $script:WebView2Found = $false
 # --------------------------------------------------------------------------
 # Presentation helpers
 # --------------------------------------------------------------------------
-function Write-Banner {
-    # Slant-font ASCII art, restored from 1e2158a (installer: Slant banner and
-    # console title) - the phase/dry-run rewrite must not silently drop this.
-    $art = @(
-        '              _     ___ __  ______  ______',
-        '   ____ ___  (_)___/ (_)  |/  /   |/_  __/',
-        '  / __ `__ \/ / __  / / /|_/ / /| | / /   ',
-        ' / / / / / / / /_/ / / /  / / ___ |/ /    ',
-        '/_/ /_/ /_/_/\__,_/_/_/  /_/_/  |_/_/     '
+# NFO frame geometry — left border ends at col 12, content cols 13-78, right border starts col 79.
+$script:FrameBorderL = '::::::::::::' # 12 chars
+$script:FrameBorderR = '::::::::::::' # 12 chars
+$script:FrameInner   = 66            # content area width (cols 13–78)
+$script:FrameDivider = ':::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::'
+
+function Write-Framed {
+    param(
+        [string]$Text = '',
+        [ConsoleColor]$Color = [ConsoleColor]::Gray,
+        [ConsoleColor]$BorderColor = [ConsoleColor]::DarkCyan
     )
-    Write-Host ''
-    foreach ($line in $art) { Write-Host $line -ForegroundColor Cyan }
-    Write-Host ''
-    Write-Host '  Traktor -> OBS / Streamlabs glow overlay, driven by your MIDI controller.' -ForegroundColor DarkCyan
-    Write-Host '  No extra camera or video processing - just MIDI in, glow out.' -ForegroundColor DarkCyan
-    Write-Host ''
-    Write-Host '  installer v2.0 - per-user install/upgrade' -ForegroundColor DarkGray
-    if ($DryRun) {
-        Write-Host '  DRY RUN MODE - nothing will be downloaded, installed, copied, or written.' -ForegroundColor Magenta
+    # Pad or truncate the content to exactly $FrameInner chars (66).
+    if ($Text.Length -gt $script:FrameInner) {
+        $padded = $Text.Substring(0, $script:FrameInner)
+    } else {
+        $padded = $Text.PadRight($script:FrameInner)
     }
+    Write-Host $script:FrameBorderL -ForegroundColor $BorderColor -NoNewline
+    Write-Host $padded -ForegroundColor $Color -NoNewline
+    Write-Host $script:FrameBorderR -ForegroundColor $BorderColor
+}
+
+function Write-FrameDivider {
+    param([ConsoleColor]$Color = [ConsoleColor]::DarkCyan)
+    Write-Host $script:FrameDivider -ForegroundColor $Color
+}
+
+function Write-FrameBlank {
+    Write-Framed '' -Color DarkCyan
+}
+
+function Close-Frame {
+    Write-FrameDivider
     Write-Host ''
+}
+
+function Write-Banner {
+    # NFO-style ASCII banner — 90 columns wide, scene aesthetic.
+    try {
+        if ($Host.UI.RawUI.BufferSize.Width -lt 92) {
+            $sz = $Host.UI.RawUI.BufferSize; $sz.Width = 120; $Host.UI.RawUI.BufferSize = $sz
+        }
+        if ($Host.UI.RawUI.WindowSize.Width -lt 92) {
+            $ws = $Host.UI.RawUI.WindowSize; $ws.Width = [Math]::Min(120, $Host.UI.RawUI.BufferSize.Width); $Host.UI.RawUI.WindowSize = $ws
+        }
+    } catch {}
+
+    $version = 'v0.1.8'
+    $date    = (Get-Date -Format 'dd.MM.yyyy')
+
+    $top = @(
+        "'##:::'##:'##:::::::'####:'##:::'##:'##::: ##:'####:::::::'#######::'########:::'######:::"
+        " ##::'##:: ##:::::::. ##:: ##::'##:: ###:: ##:. ##:::::::'##.... ##: ##.... ##:'##... ##::"
+        " ##:'##::: ##:::::::: ##:: ##:'##::: ####: ##:: ##::::::: ##:::: ##: ##:::: ##: ##:::..:::"
+        " #####:::: ##:::::::: ##:: #####:::: ## ## ##:: ##::::::: ##:::: ##: ########:: ##::'####:"
+        " ##. ##::: ##:::::::: ##:: ##. ##::: ##. ####:: ##::::::: ##:::: ##: ##.. ##::: ##::: ##::"
+        " ##:. ##:: ##:::::::: ##:: ##:. ##:: ##:. ###:: ##::'###: ##:::: ##: ##::. ##:: ##::: ##::"
+        " ##::. ##: ########:'####: ##::. ##: ##::. ##:'####: ###:. #######:: ##:::. ##:. ######:::"
+        "..::::..::........::....::..::::..::..::::..::....::...:::.......:::..:::::..:::......::::"
+    )
+
+    Write-Host ''
+    foreach ($line in $top) { Write-Host $line -ForegroundColor Cyan }
+    Write-FrameDivider
+    Write-Framed '       midiMAT - Traktor X1 MK3 / Z1 MK2 overlay for OBS         ' -Color DarkCyan
+    Write-Framed "                         $version                                   " -Color DarkCyan
+    Write-FrameDivider
+    Write-FrameDivider
+    Write-Framed '                       Release Date                               ' -Color DarkGray
+    Write-Framed "                        $date                                " -Color DarkGray
+    Write-FrameDivider
+    if ($DryRun) {
+        Write-FrameBlank
+        Write-Framed '  DRY RUN - nothing will be downloaded, installed or written.   ' -Color Magenta
+    }
 }
 
 function Write-PhaseHeader {
@@ -146,17 +201,15 @@ function Write-PhaseHeader {
     $suffix = if ($DryRun) { ' (DRY RUN)' } else { '' }
     $title = "MidiMAT Setup [$Phase/4] $Name$suffix"
     try { $Host.UI.RawUI.WindowTitle = $title } catch { }
-    Write-Host ''
-    $bar = '-' * 60
-    Write-Host $bar -ForegroundColor Cyan
-    Write-Host "  PHASE $Phase/4 - $Name$suffix" -ForegroundColor Cyan
-    Write-Host $bar -ForegroundColor Cyan
+    Write-FrameBlank
+    Write-Framed "  ----  PHASE $Phase/4 - $Name$suffix  " -Color Cyan -BorderColor DarkCyan
+    Write-FrameBlank
 }
 
-function Write-Info  { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor DarkCyan }
-function Write-Ok    { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor Green }
-function Write-Warn2 { param([string]$Msg) Write-Host "  $Msg" -ForegroundColor Yellow }
-function Write-Plan  { param([string]$Msg) Write-Host "  [DRY RUN] would $Msg" -ForegroundColor Magenta }
+function Write-Info  { param([string]$Msg) Write-Framed "  $Msg" -Color DarkCyan }
+function Write-Ok    { param([string]$Msg) Write-Framed "  $Msg" -Color Green }
+function Write-Warn2 { param([string]$Msg) Write-Framed "  $Msg" -Color Yellow }
+function Write-Plan  { param([string]$Msg) Write-Framed "  [DRY RUN] would $Msg" -Color Magenta }
 
 function Ask-YesNo {
     param([string]$Question, [bool]$Default = $true)
@@ -167,16 +220,16 @@ function Ask-YesNo {
         if ([string]::IsNullOrWhiteSpace($resp)) { return $Default }
         if ($resp -match '^(?i:y|yes)$') { return $true }
         if ($resp -match '^(?i:n|no)$') { return $false }
-        Write-Host '  Please answer y or n.' -ForegroundColor Red
+        Write-Framed '  Please answer y or n.' -Color Red
     }
 }
 
 function Ask-Choice {
     param([string]$Question, [string[]]$Options, [int]$Default = 0)
     if ($Unattended) { return $Default }
-    Write-Host "  $Question" -ForegroundColor Yellow
+    Write-Framed "  $Question" -Color Yellow
     for ($i = 0; $i -lt $Options.Count; $i++) {
-        Write-Host ("    {0}) {1}" -f ($i + 1), $Options[$i])
+        Write-Framed ("    {0}) {1}" -f ($i + 1), $Options[$i])
     }
     while ($true) {
         $resp = Read-Host "  Choice [1-$($Options.Count)] (default $($Default + 1))"
@@ -184,7 +237,7 @@ function Ask-Choice {
         if ($resp -match '^\d+$' -and [int]$resp -ge 1 -and [int]$resp -le $Options.Count) {
             return [int]$resp - 1
         }
-        Write-Host '  Please enter a number from the list.' -ForegroundColor Red
+        Write-Framed '  Please enter a number from the list.' -Color Red
     }
 }
 
@@ -319,7 +372,7 @@ function Invoke-Phase1-Prerequisites {
     Write-PhaseHeader 1 'Prerequisites'
 
     $win = Get-WindowsInfo
-    Write-Host "  Windows:   $($win.Caption) (build $($win.Build), $($win.Arch))"
+    Write-Framed "  Windows:   $($win.Caption) (build $($win.Build), $($win.Arch))"
 
     $wv2 = Test-WebView2Runtime
     $script:WebView2Found = $wv2.Found
@@ -327,23 +380,23 @@ function Invoke-Phase1-Prerequisites {
         $detail = if ($wv2.Version) { "v$($wv2.Version)" } else { 'present' }
         if ($wv2.Source -and $wv2.Source -ne 'Evergreen') { "$detail (via $($wv2.Source))" } else { $detail }
     } else { 'NOT FOUND' }
-    Write-Host "  WebView2:  $wv2Line"
+    Write-Framed "  WebView2:  $wv2Line"
 
     $script:LoopMidiInstalledVersion = Get-LoopMidiInstalledVersion
     $loopMidiLine = if ($null -eq $script:LoopMidiInstalledVersion) { 'not installed' }
                     elseif ($script:LoopMidiInstalledVersion) { "installed, v$($script:LoopMidiInstalledVersion)" }
                     else { 'installed (version unknown)' }
-    Write-Host "  loopMIDI:  $loopMidiLine"
+    Write-Framed "  loopMIDI:  $loopMidiLine"
 
     $script:MidiMatInstalled = Test-MidiMatInstalled
     $midimatLine = if ($script:MidiMatInstalled.Found) { "installed, v$($script:MidiMatInstalled.Version) at $InstallRoot" } else { 'not installed' }
-    Write-Host "  MidiMAT:   $midimatLine"
+    Write-Framed "  MidiMAT:   $midimatLine"
 
     $traktor = Test-TraktorSettings
-    Write-Host "  Traktor:   $(if ($traktor.Found) { "settings found - $($traktor.Path)" } else { 'not found' })"
+    Write-Framed "  Traktor:   $(if ($traktor.Found) { "settings found" } else { 'not found' })"
 
     $obs = Test-ObsStudio
-    Write-Host "  OBS:       $(if ($obs.Found) { $obs.Detail } else { 'not found' })"
+    Write-Framed "  OBS:       $(if ($obs.Found) { $obs.Detail } else { 'not found' })"
 }
 
 # --------------------------------------------------------------------------
@@ -678,7 +731,7 @@ function Invoke-Phase3-Config {
 
     if ($DryRun) {
         Write-Plan "write $StateFile with:"
-        ($state | ConvertTo-Json) -split "`r?`n" | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+        ($state | ConvertTo-Json) -split "`r?`n" | ForEach-Object { Write-Framed "      $_" -Color DarkGray }
     } else {
         New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
         $state | ConvertTo-Json | Set-Content -Path $StateFile -Encoding UTF8
@@ -724,6 +777,31 @@ function Invoke-Phase4-Start {
         else { Remove-Item $State.DesktopLink -Force }
     }
 
+    # Ensure loopMIDI is running before MidiMAT starts (the sidecar needs it for MIDI ports).
+    $loopProc = Get-Process -Name 'loopMIDI','loopMIDI64' -ErrorAction SilentlyContinue
+    if (-not $loopProc) {
+        $loopExe = $null
+        foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if (-not $root) { continue }
+            $candidate = Join-Path $root 'Tobias Erichsen\loopMIDI\loopMIDI.exe'
+            if (Test-Path $candidate) { $loopExe = $candidate; break }
+            $candidate = Join-Path $root 'Tobias Erichsen\loopMIDI\loopMIDI64.exe'
+            if (Test-Path $candidate) { $loopExe = $candidate; break }
+        }
+        if ($loopExe) {
+            if ($DryRun) {
+                Write-Plan "start loopMIDI from $loopExe"
+            } else {
+                Start-Process -FilePath $loopExe
+                Write-Ok 'Started loopMIDI (virtual MIDI ports are now available).'
+            }
+        } else {
+            Write-Warn2 'loopMIDI executable not found - start it manually from the Start menu.'
+        }
+    } else {
+        Write-Ok 'loopMIDI is already running.'
+    }
+
     if ($DryRun) {
         Write-Plan "launch MidiMAT.exe from $InstallRoot (its Setup Wizard checks Traktor/OBS/server)"
     } else {
@@ -744,10 +822,10 @@ Write-Banner
 $earlyExe = Join-Path $InstallRoot 'MidiMAT.exe'
 if (-not $DryRun -and -not $Unattended -and (Test-Path $earlyExe)) {
     $earlyVer = (Get-Item $earlyExe).VersionInfo.FileVersion
-    Write-Host ''
-    Write-Host "  MidiMAT v$earlyVer is already installed at:" -ForegroundColor Yellow
-    Write-Host "  $InstallRoot" -ForegroundColor Yellow
-    Write-Host ''
+    Write-FrameBlank
+    Write-Framed "  MidiMAT v$earlyVer is already installed at:" -Color Yellow
+    Write-Framed "  $InstallRoot" -Color Yellow
+    Write-FrameBlank
     $earlyChoice = Ask-Choice -Question 'What would you like to do?' -Options @(
         'Run MidiMAT (just launch the app)',
         'Reinstall / upgrade (run the full setup again)'
@@ -758,7 +836,7 @@ if (-not $DryRun -and -not $Unattended -and (Test-Path $earlyExe)) {
         try { $Host.UI.RawUI.WindowTitle = 'MidiMAT' } catch { }
         exit 0
     }
-    Write-Host ''
+    Write-FrameBlank
     Write-Info 'Continuing with a full reinstall...'
 }
 
@@ -767,14 +845,15 @@ Invoke-Phase2-Install
 $finalState = Invoke-Phase3-Config
 Invoke-Phase4-Start -State $finalState
 
-Write-Host ''
+Write-FrameBlank
 if ($DryRun) {
     Write-Ok 'Dry run complete - nothing on this machine was changed.'
     try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup - dry run complete' } catch { }
 } else {
     Write-Ok 'MidiMAT setup complete.'
-    Write-Host "  Location:       $InstallRoot"
-    Write-Host "  Start at login: $($finalState.StartAtLogin)"
-    Write-Host "  Desktop icon:   $($finalState.DesktopShortcut)"
+    Write-Framed "  Location:       $InstallRoot"
+    Write-Framed "  Start at login: $($finalState.StartAtLogin)"
+    Write-Framed "  Desktop icon:   $($finalState.DesktopShortcut)"
     try { $Host.UI.RawUI.WindowTitle = 'MidiMAT Setup - done' } catch { }
 }
+Close-Frame

@@ -17,6 +17,8 @@ public static class IpcMessageTypes
     public const string ServerRestart = "server:restart";   // {}
     public const string ServerStop = "server:stop";         // {}
     public const string ConfigSave = "config:save";         // { skipChecks?, demoMode?, nhlMode?, autoStart? }
+    public const string LoopMidiStart = "loopmidi:start";   // {}
+    public const string OpenLogs = "open:logs";             // {}
 
     // ---- C#  ->  React -------------------------------------------------------
     public const string DepsStatus = "deps:status";         // { loopMidi, traktor, obs, python, server }

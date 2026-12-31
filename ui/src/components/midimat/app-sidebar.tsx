@@ -91,6 +91,9 @@ export function AppSidebar() {
           <NavEntry key={item.label} item={item} />
         ))}
       </nav>
+      <p className="mt-3 px-5 text-[10px] font-mono text-muted-foreground/50">
+        v0.1.0 · X1 MK3 / Z1 MK2
+      </p>
     </aside>
   );
 }

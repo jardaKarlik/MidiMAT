@@ -147,6 +147,7 @@ public sealed partial class MainWindow : Window
         _ipc?.PostToWeb(IpcMessageTypes.DepsStatus, new
         {
             loopMidi = Found(DependencyChecker.LoopMidi),
+            loopMidiRunning = DependencyChecker.IsLoopMidiRunning(),
             traktor = Found(DependencyChecker.Traktor),
             obs = Found(DependencyChecker.Obs),
             // "python" = the sidecar runtime is reachable (bundled EXE, or the dev venv).
@@ -223,6 +224,14 @@ public sealed partial class MainWindow : Window
                 TrySaveConfig(message.PayloadJson);
                 break;
 
+            case IpcMessageTypes.LoopMidiStart:
+                LaunchLoopMidi();
+                break;
+
+            case IpcMessageTypes.OpenLogs:
+                OpenLogsFolder();
+                break;
+
             case IpcMessageTypes.SetupStart:
                 // Fire-and-forget: the wizard advances on setup:progress, not on a reply.
                 _ = RunSetupStepAsync(message.PayloadJson);
@@ -235,6 +244,101 @@ public sealed partial class MainWindow : Window
             default:
                 System.Diagnostics.Debug.WriteLine($"[ipc] unhandled {message.Type}: {message.PayloadJson}");
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Launch the loopMIDI application so virtual MIDI ports become available.
+    /// Looks for the EXE in Program Files (64-bit first, then 32-bit).
+    /// </summary>
+    private void LaunchLoopMidi()
+    {
+        try
+        {
+            // Already running? Skip.
+            var procs = System.Diagnostics.Process.GetProcessesByName("loopMIDI");
+            if (procs.Length == 0)
+                procs = System.Diagnostics.Process.GetProcessesByName("loopMIDI64");
+            if (procs.Length > 0)
+            {
+                LogToFile("loopmidi:start — already running");
+                _ipc?.PostToWeb(IpcMessageTypes.ServerLog, new
+                {
+                    line = "loopMIDI is already running.",
+                    level = "info",
+                    ts = DateTimeOffset.Now.ToString("o"),
+                });
+                return;
+            }
+
+            string? exePath = null;
+            foreach (var root in new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            })
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                var candidate = Path.Combine(root, "Tobias Erichsen", "loopMIDI", "loopMIDI.exe");
+                if (File.Exists(candidate)) { exePath = candidate; break; }
+                candidate = Path.Combine(root, "Tobias Erichsen", "loopMIDI", "loopMIDI64.exe");
+                if (File.Exists(candidate)) { exePath = candidate; break; }
+            }
+
+            if (exePath is null)
+            {
+                LogToFile("loopmidi:start — EXE not found in Program Files");
+                _ipc?.PostToWeb(IpcMessageTypes.ServerLog, new
+                {
+                    line = "loopMIDI not found — install it via the Setup Wizard.",
+                    level = "error",
+                    ts = DateTimeOffset.Now.ToString("o"),
+                });
+                return;
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = exePath,
+                UseShellExecute = true,
+            });
+            LogToFile($"loopmidi:start — launched {exePath}");
+            _ipc?.PostToWeb(IpcMessageTypes.ServerLog, new
+            {
+                line = $"Started loopMIDI ({Path.GetFileName(exePath)}).",
+                level = "info",
+                ts = DateTimeOffset.Now.ToString("o"),
+            });
+
+            // Re-probe after a short delay so the UI picks up the running state.
+            Task.Delay(2000).ContinueWith(_ =>
+                WebView.DispatcherQueue.TryEnqueue(PostDepsStatus),
+                System.Threading.CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            LogToFile($"loopmidi:start failed: {ex}");
+        }
+    }
+
+    /// <summary>Open the MidiMAT logs folder in Explorer.</summary>
+    private void OpenLogsFolder()
+    {
+        try
+        {
+            var logsDir = Path.Combine(ConfigStore.AppDataDirectory, "logs");
+            Directory.CreateDirectory(logsDir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = logsDir,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            LogToFile($"open:logs failed: {ex}");
         }
     }
 

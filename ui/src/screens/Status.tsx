@@ -5,6 +5,8 @@ import { HTTP_BASE, OVERLAY_URL, WS_URL } from "@/lib/constants";
 import { HostMessage, postToHost } from "@/lib/ipc";
 import { useStatus } from "@/lib/status-context";
 
+const APP_VERSION = "v0.1.0";
+
 export function Status() {
   // The log and config live in App (the shell streams `server:log` from startup,
   // so subscribing here would miss earlier lines). `config` defaults below match
@@ -21,9 +23,12 @@ export function Status() {
         wsUrl={WS_URL}
         uptime={"\u2014"}
         eventCount={0}
+        version={APP_VERSION}
         onRestart={() => postToHost(HostMessage.ServerRestart, {})}
         onStop={() => postToHost(HostMessage.ServerStop, {})}
         onOpenOverlay={() => window.open(OVERLAY_URL, "_blank", "noopener,noreferrer")}
+        onStartLoopMidi={() => postToHost(HostMessage.LoopMidiStart, {})}
+        onOpenLogs={() => postToHost(HostMessage.OpenLogs, {})}
       />
 
       <section className="mt-10">

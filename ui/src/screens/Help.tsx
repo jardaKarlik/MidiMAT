@@ -17,7 +17,7 @@ const SWITCH_NOTES: SwitchNote[] = [
   },
   {
     title: "NHL Native Mode",
-    body: "Reads NI controllers' vendor HID reports directly, skipping loopMIDI. Experimental — see limitations.",
+    body: "Reads X1 MK3 / Z1 MK2 vendor HID reports directly, skipping loopMIDI. Experimental — see limitations.",
   },
   {
     title: "Auto-start",
@@ -27,7 +27,7 @@ const SWITCH_NOTES: SwitchNote[] = [
 
 const LIMITATIONS: string[] = [
   "Windows only — the shell is a WinUI 3 / WebView2 app.",
-  "NHL native mode is partially decoded: the Z1 MK2 works, the X1 MK3 does not yet.",
+  "NHL native mode is partially decoded for the target controllers: the Z1 MK2 works, the X1 MK3 does not yet.",
   "Traktor MIDI CC range is 0–127; keys outside its catalog are silently dropped.",
   "Traktor must be closed while MidiMAT writes the TSI mapping.",
   "OBS browser source must be added manually (we provide the URL, not the source).",
@@ -42,9 +42,11 @@ export function Help() {
     <div className="flex flex-col gap-5">
       <Section icon={Info} title="What MidiMAT is">
         <p className="text-sm leading-relaxed text-muted-foreground">
-          MidiMAT watches your Traktor controller and lights up a matching overlay in OBS the moment
-          a knob, fader or button moves. It bundles the MIDI tap, the WebSocket broadcaster and the
-          overlay editor behind one desktop app — no scripts, no terminal.
+          MidiMAT watches your Traktor Pro 4 controllers — specifically the{" "}
+          <strong>Traktor Kontrol X1 MK3</strong> and <strong>Z1 MK2</strong> — and lights up a
+          matching glow overlay in OBS the moment a knob, fader or button moves. It bundles the MIDI
+          tap, the WebSocket broadcaster and the overlay editor behind one desktop app — no scripts,
+          no terminal.
         </p>
       </Section>
 

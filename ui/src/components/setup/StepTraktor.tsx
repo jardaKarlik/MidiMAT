@@ -19,7 +19,8 @@ export function StepTraktor({ deps, status, detail, connected, onRun }: StepProp
       description={
         <>
           MidiMAT locates <code className="rounded bg-inset px-1 py-0.5 font-mono text-[0.85em] text-foreground">Traktor
-          Settings.tsi</code> and surgically injects its out-mappings into the existing{" "}
+          Settings.tsi</code> and injects out-mappings for the{" "}
+          <strong>X1 MK3</strong> and <strong>Z1 MK2</strong> into the existing{" "}
           <strong>Generic MIDI</strong> device, then points that device&apos;s out-port at the{" "}
           <code className="rounded bg-inset px-1 py-0.5 font-mono text-[0.85em] text-foreground">MidiMAT</code> port.
           Your existing mappings are preserved and a timestamped backup is written first.

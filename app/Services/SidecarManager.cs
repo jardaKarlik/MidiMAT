@@ -118,6 +118,12 @@ public sealed class SidecarManager : IDisposable
                 return;
             }
 
+            if (!DependencyChecker.IsLoopMidiRunning())
+            {
+                RaiseLog("[SidecarManager] loopMIDI is not running — the server needs it for virtual MIDI ports. "
+                         + "Start loopMIDI from the Status screen or launch it manually.", isError: true);
+            }
+
             _stopping = false;
             SetState(_restartAttempts > 0 ? SidecarState.Restarting : SidecarState.Starting);
             LaunchProcess(spec);
@@ -227,7 +233,10 @@ public sealed class SidecarManager : IDisposable
             if (_restartAttempts >= MaxRestartAttempts)
             {
                 SetState(SidecarState.Failed);
-                RaiseLog($"[SidecarManager] giving up after {MaxRestartAttempts} restart attempts", isError: true);
+                var hint = DependencyChecker.IsLoopMidiRunning()
+                    ? ""
+                    : " loopMIDI is not running — start it and try again.";
+                RaiseLog($"[SidecarManager] giving up after {MaxRestartAttempts} restart attempts.{hint}", isError: true);
                 return;
             }
 

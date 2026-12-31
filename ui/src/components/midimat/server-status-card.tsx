@@ -1,4 +1,4 @@
-import { ExternalLink, RotateCw, Square } from "lucide-react";
+import { ExternalLink, FolderOpen, Music, RotateCw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "./status-dot";
 
@@ -7,11 +7,12 @@ interface ServerStatusCardProps {
   wsUrl: string;
   uptime: string;
   eventCount: number;
-  // Optional handlers: the design's buttons are inert placeholders; MidiMAT
-  // passes real IPC callbacks for them via the Status screen.
+  version?: string;
   onRestart?: () => void;
   onStop?: () => void;
   onOpenOverlay?: () => void;
+  onStartLoopMidi?: () => void;
+  onOpenLogs?: () => void;
 }
 
 const numberFormat = new Intl.NumberFormat("de-DE");
@@ -21,9 +22,12 @@ export function ServerStatusCard({
   wsUrl,
   uptime,
   eventCount,
+  version,
   onRestart,
   onStop,
   onOpenOverlay,
+  onStartLoopMidi,
+  onOpenLogs,
 }: ServerStatusCardProps) {
   return (
     <section className="glow-breathe rounded-lg bg-card p-7">
@@ -32,6 +36,11 @@ export function ServerStatusCard({
           <div className="flex items-center gap-3">
             <StatusDot tone="success" size="lg" pulsing />
             <h2 className="text-2xl font-semibold">Running</h2>
+            {version && (
+              <span className="rounded bg-muted px-2 py-0.5 text-xs font-mono text-muted-foreground">
+                {version}
+              </span>
+            )}
           </div>
           <p className="mt-5 font-mono text-base text-primary">{httpUrl}</p>
           <p className="mt-2 font-mono text-base text-primary">{wsUrl}</p>
@@ -56,6 +65,12 @@ export function ServerStatusCard({
         </Button>
         <Button variant="outline" onClick={onOpenOverlay}>
           <ExternalLink /> Open overlay
+        </Button>
+        <Button variant="outline" onClick={onStartLoopMidi}>
+          <Music /> Start loopMIDI
+        </Button>
+        <Button variant="outline" onClick={onOpenLogs}>
+          <FolderOpen /> Open logs
         </Button>
       </div>
     </section>

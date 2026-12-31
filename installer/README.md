@@ -1,5 +1,8 @@
 # MidiMAT installer scripts
 
+MidiMAT is a Traktor Pro 4 → OBS/Streamlabs glow overlay driven by MIDI controllers.
+This release targets the **Traktor Kontrol X1 MK3** (× 2) and **Z1 MK2** setup.
+
 `install.ps1` / `uninstall.ps1` are plain PowerShell — no MSI, no Inno/WiX GUI wizard,
 no compiler, no code-signing cert required to build. (Decided 2026-12-26: script over
 Inno Setup.)
