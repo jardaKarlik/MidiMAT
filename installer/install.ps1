@@ -107,7 +107,13 @@ $LoopMidiUrl            = 'https://www.tobias-erichsen.de/wp-content/uploads/202
 $LoopMidiSha256         = '975399EB76E2C5A1D553ECD8975AB361261CCAB8FD9412B8060B19877CB4E0D5'
 $PinnedLoopMidiVersion  = '1.0.16.27'
 
+# The WebView2 Evergreen bootstrapper is a tiny (~1.8 MB) Microsoft-signed stub
+# that downloads and silently installs the latest WebView2 runtime. MidiMAT is a
+# WebView2 host app — without this runtime it opens a blank window.
+$WebView2BootstrapperUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
+
 $script:Exe = $null
+$script:WebView2Found = $false
 
 # --------------------------------------------------------------------------
 # Presentation helpers
@@ -197,15 +203,39 @@ function Get-WindowsInfo {
 }
 
 function Test-WebView2Runtime {
+    # 1. The Evergreen Runtime registers under its well-known product GUID.
     $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
     foreach ($hive in 'HKLM:', 'HKCU:') {
         $path = "$hive\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid"
         if (Test-Path $path) {
             $pv = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).pv
-            return [pscustomobject]@{ Found = $true; Version = $pv }
+            return [pscustomobject]@{ Found = $true; Version = $pv; Source = 'Evergreen' }
         }
     }
-    [pscustomobject]@{ Found = $false; Version = $null }
+    # 2. Edge itself can serve as the WebView2 runtime even when the standalone
+    #    Evergreen runtime is not registered. Check for msedge.exe (or the
+    #    dedicated msedgewebview2.exe) under the Edge install paths.
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $edgeDir = Join-Path $root 'Microsoft\Edge\Application'
+        if (-not (Test-Path $edgeDir)) { continue }
+        foreach ($name in 'msedgewebview2.exe', 'msedge.exe') {
+            $hit = Get-ChildItem -Path $edgeDir -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($hit) {
+                $ver = $hit.VersionInfo.FileVersion
+                return [pscustomobject]@{ Found = $true; Version = $ver; Source = 'Edge' }
+            }
+        }
+    }
+    # 3. Standalone WebView2 runtime at its own install path.
+    $wv2Dir = Join-Path $env:ProgramFiles 'Microsoft\EdgeWebView'
+    if (Test-Path $wv2Dir) {
+        $hit = Get-ChildItem -Path $wv2Dir -Filter 'msedgewebview2.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) {
+            return [pscustomobject]@{ Found = $true; Version = $hit.VersionInfo.FileVersion; Source = 'EdgeWebView' }
+        }
+    }
+    [pscustomobject]@{ Found = $false; Version = $null; Source = $null }
 }
 
 # Mirrors app/Services/DependencyChecker.cs CheckLoopMidi, but also returns the
@@ -292,7 +322,12 @@ function Invoke-Phase1-Prerequisites {
     Write-Host "  Windows:   $($win.Caption) (build $($win.Build), $($win.Arch))"
 
     $wv2 = Test-WebView2Runtime
-    Write-Host "  WebView2:  $(if ($wv2.Found) { "present$(if ($wv2.Version) { ", v$($wv2.Version)" })" } else { 'NOT FOUND' })"
+    $script:WebView2Found = $wv2.Found
+    $wv2Line = if ($wv2.Found) {
+        $detail = if ($wv2.Version) { "v$($wv2.Version)" } else { 'present' }
+        if ($wv2.Source -and $wv2.Source -ne 'Evergreen') { "$detail (via $($wv2.Source))" } else { $detail }
+    } else { 'NOT FOUND' }
+    Write-Host "  WebView2:  $wv2Line"
 
     $script:LoopMidiInstalledVersion = Get-LoopMidiInstalledVersion
     $loopMidiLine = if ($null -eq $script:LoopMidiInstalledVersion) { 'not installed' }
@@ -314,6 +349,54 @@ function Invoke-Phase1-Prerequisites {
 # --------------------------------------------------------------------------
 # Phase 2 — Install (install what's missing, update what's outdated)
 # --------------------------------------------------------------------------
+
+# --- WebView2 Evergreen Runtime -------------------------------------------
+function Install-WebView2 {
+    $bootstrapper = Join-Path $env:TEMP "midimat-wv2-$([guid]::NewGuid()).exe"
+    Write-Info 'Downloading the WebView2 Evergreen bootstrapper from Microsoft...'
+    try {
+        Invoke-WebRequest -Uri $WebView2BootstrapperUrl -OutFile $bootstrapper -UseBasicParsing
+    } catch {
+        Write-Warn2 "Download failed: $($_.Exception.Message)"
+        Write-Warn2 'MidiMAT needs the WebView2 runtime. Install it manually:'
+        Write-Warn2 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/'
+        return
+    }
+
+    Write-Info 'Installing WebView2 runtime (this may take a moment)...'
+    try {
+        # The bootstrapper supports per-user (/install) or per-machine (/silent /install).
+        # Per-user needs no UAC; per-machine does. Try per-user first. The /silent flag
+        # hides the progress UI; /install means "install, don't just download".
+        $proc = Start-Process -FilePath $bootstrapper -ArgumentList '/silent', '/install' `
+            -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            Write-Warn2 "WebView2 bootstrapper exited with code $($proc.ExitCode)."
+            Write-Warn2 'MidiMAT needs the WebView2 runtime. Install it manually:'
+            Write-Warn2 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/'
+            return
+        }
+    } catch {
+        Write-Warn2 "WebView2 install failed: $($_.Exception.Message)"
+        Write-Warn2 'MidiMAT needs the WebView2 runtime. Install it manually:'
+        Write-Warn2 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/'
+        return
+    } finally {
+        Remove-Item $bootstrapper -ErrorAction SilentlyContinue
+    }
+
+    # Re-check
+    $wv2 = Test-WebView2Runtime
+    if ($wv2.Found) {
+        Write-Ok "WebView2 runtime installed (v$($wv2.Version))."
+        $script:WebView2Found = $true
+    } else {
+        Write-Warn2 'Could not confirm WebView2 installed. MidiMAT may show a blank window.'
+        Write-Warn2 'Install it manually: https://developer.microsoft.com/en-us/microsoft-edge/webview2/'
+    }
+}
+
+# --- loopMIDI -------------------------------------------------------------
 function Install-LoopMidi {
     param([switch]$Force)
 
@@ -470,6 +553,18 @@ function Save-SetupFiles {
 
 function Invoke-Phase2-Install {
     Write-PhaseHeader 2 'Install'
+
+    # --- WebView2: install if missing (the app is a WebView2 host — blank window without it) ---
+    if (-not $script:WebView2Found) {
+        if ($DryRun) {
+            Write-Plan "download the WebView2 Evergreen bootstrapper from $WebView2BootstrapperUrl"
+            Write-Plan 'run it silently (/silent /install) - no UAC needed for per-user install'
+        } else {
+            Install-WebView2
+        }
+    } else {
+        Write-Ok 'WebView2 runtime is present - skipping.'
+    }
 
     # --- loopMIDI: install if missing, offer an update if outdated, skip if current ---
     if ($null -eq $script:LoopMidiInstalledVersion) {
