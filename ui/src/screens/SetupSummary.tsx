@@ -62,8 +62,10 @@ function buildItems(deps: DepsStatus): SetupItem[] {
 
   const detailFor: Record<ComponentKey, string> = {
     loopMidi: d.port ? `port ${d.port}` : META.loopMidi.fallbackDetail,
-    traktor: d.traktor && deps.traktor ? "settings file found" : META.traktor.fallbackDetail,
-    server: META.server.fallbackDetail,
+    traktor: d.traktor && deps.traktor
+      ? "config loaded for X1 MK3 / Z1 MK2 (default)"
+      : META.traktor.fallbackDetail,
+    server: deps.server ? "listening on :8080 / :8787" : META.server.fallbackDetail,
     obs: deps.obs ? "Browser Source ready" : META.obs.fallbackDetail,
   };
 
