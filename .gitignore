@@ -4,9 +4,11 @@ __pycache__/
 *.pyc
 *.egg-info/
 
-# Editors / OS
+# Editors / OS / AI agents
 .vscode/
 .idea/
+.claude/
+.agent-tracing/
 .DS_Store
 Thumbs.db
 
@@ -17,6 +19,8 @@ Thumbs.db
 server.log
 server.err
 server.pid
+sidecar_stdout.log
+sidecar_stderr.log
 set_capture.log
 set_capture.err
 set_capture.pid

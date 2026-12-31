@@ -388,7 +388,7 @@ streams reports and the Z1 MK2 is partially decoded (`nhl_map.json`, 10 controls
   "skip_checks": true,
   "paths": {
     "loopmidi_port": "MidiMAT",
-    "traktor_tsi": "C:\\Users\\jaros\\OneDrive\\Documents\\Native Instruments\\Traktor 4.5.1\\Traktor Settings.tsi",
+    "traktor_tsi": "C:\\Users\\<you>\\Documents\\Native Instruments\\Traktor 4.6.0\\Traktor Settings.tsi",
     "obs_exe": "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe"
   },
   "server": {
