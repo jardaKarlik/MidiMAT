@@ -1,4 +1,4 @@
-import { ExternalLink, FolderOpen, Music, RotateCw, Square } from "lucide-react";
+import { ExternalLink, FileText, RotateCw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "./status-dot";
 
@@ -11,7 +11,6 @@ interface ServerStatusCardProps {
   onRestart?: () => void;
   onStop?: () => void;
   onOpenOverlay?: () => void;
-  onStartLoopMidi?: () => void;
   onOpenLogs?: () => void;
 }
 
@@ -26,7 +25,6 @@ export function ServerStatusCard({
   onRestart,
   onStop,
   onOpenOverlay,
-  onStartLoopMidi,
   onOpenLogs,
 }: ServerStatusCardProps) {
   return (
@@ -66,11 +64,8 @@ export function ServerStatusCard({
         <Button variant="outline" onClick={onOpenOverlay}>
           <ExternalLink /> Open overlay
         </Button>
-        <Button variant="outline" onClick={onStartLoopMidi}>
-          <Music /> Start loopMIDI
-        </Button>
         <Button variant="outline" onClick={onOpenLogs}>
-          <FolderOpen /> Open logs
+          <FileText /> Open logs
         </Button>
       </div>
     </section>

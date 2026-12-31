@@ -301,8 +301,9 @@ public sealed partial class MainWindow : Window
             {
                 FileName = exePath,
                 UseShellExecute = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Minimized,
             });
-            LogToFile($"loopmidi:start — launched {exePath}");
+            LogToFile($"loopmidi:start — launched {exePath} (minimized to tray)");
             _ipc?.PostToWeb(IpcMessageTypes.ServerLog, new
             {
                 line = $"Started loopMIDI ({Path.GetFileName(exePath)}).",
@@ -323,16 +324,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Open the MidiMAT logs folder in Explorer.</summary>
+    /// <summary>Open the MidiMAT app log file in Notepad.</summary>
     private void OpenLogsFolder()
     {
         try
         {
-            var logsDir = Path.Combine(ConfigStore.AppDataDirectory, "logs");
-            Directory.CreateDirectory(logsDir);
+            var logFile = Path.Combine(ConfigStore.AppDataDirectory, "logs", "app.log");
+            if (!File.Exists(logFile))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
+                File.WriteAllText(logFile, $"(empty — MidiMAT has not written any log entries yet){Environment.NewLine}");
+            }
+
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = logsDir,
+                FileName = "notepad.exe",
+                Arguments = logFile,
                 UseShellExecute = true,
             });
         }

@@ -27,7 +27,6 @@ export function Status() {
         onRestart={() => postToHost(HostMessage.ServerRestart, {})}
         onStop={() => postToHost(HostMessage.ServerStop, {})}
         onOpenOverlay={() => window.open(OVERLAY_URL, "_blank", "noopener,noreferrer")}
-        onStartLoopMidi={() => postToHost(HostMessage.LoopMidiStart, {})}
         onOpenLogs={() => postToHost(HostMessage.OpenLogs, {})}
       />
 

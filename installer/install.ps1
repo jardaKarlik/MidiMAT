@@ -799,10 +799,10 @@ function Invoke-Phase4-Start {
         }
         if ($loopExe) {
             if ($DryRun) {
-                Write-Plan "start loopMIDI from $loopExe"
+                Write-Plan "start loopMIDI (minimized to tray) from $loopExe"
             } else {
-                Start-Process -FilePath $loopExe
-                Write-Ok 'Started loopMIDI (virtual MIDI ports are now available).'
+                Start-Process -FilePath $loopExe -WindowStyle Minimized
+                Write-Ok 'Started loopMIDI (minimized to tray, virtual MIDI ports are now available).'
             }
         } else {
             Write-Warn2 'loopMIDI executable not found - start it manually from the Start menu.'
